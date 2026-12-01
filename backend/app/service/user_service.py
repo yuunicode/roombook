@@ -1,8 +1,11 @@
+import logging
 from dataclasses import dataclass
 
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.settings import APP_PUBLIC_URL
+from app.infra.hiworks_mail import MailSendError
 from app.infra.user import (
     User,
     add_user,
@@ -16,7 +19,7 @@ from app.infra.user import (
     search_users_by_query,
 )
 from app.service.admin_service import is_admin_user
-from app.service.auth_service import AuthUser, hash_password
+from app.service.auth_service import AuthUser, SendMail, hash_password
 from app.service.domain import DomainError
 
 DEFAULT_NEW_USER_PASSWORD = "ecminer"
@@ -309,3 +312,31 @@ async def purge_user_by_admin(
         await db.rollback()
         return DomainError(code="CONFLICT", message="사용자를 삭제할 수 없습니다. 잠시 후 다시 시도해 주세요.")
     return None
+
+
+_logger = logging.getLogger(__name__)
+
+
+def build_welcome_mail(user: CreatedUser) -> tuple[str, str]:
+    """신규 사용자에게 보내는 Roombook 합류 안내 메일 (제목, 본문 HTML)."""
+    login_line = f'<p>접속 주소: <a href="{APP_PUBLIC_URL}">{APP_PUBLIC_URL}</a></p>' if APP_PUBLIC_URL else ""
+    subject = "[Roombook] 회의실 예약 서비스에 합류하셨습니다"
+    content = (
+        f"<p>{user.name}님, 회의실 예약 서비스 Roombook에 계정이 등록되었습니다. 이제 바로 사용하실 수 있습니다.</p>"
+        f"{login_line}"
+        f"<p>로그인 이메일: <b>{user.email}</b><br/>초기 비밀번호: <b>{DEFAULT_NEW_USER_PASSWORD}</b></p>"
+        "<p>처음 로그인하신 뒤 오른쪽 위 이름 메뉴의 [비밀번호 변경]에서 비밀번호를 꼭 바꿔 주세요.</p>"
+        "<p>시간표를 드래그하면 바로 예약할 수 있고, "
+        "내부 참석자에 @연구소, @컨설팅을 입력하면 팀 전원이 추가됩니다.</p>"
+    )
+    return subject, content
+
+
+async def send_welcome_mail(user: CreatedUser, send_mail: SendMail) -> bool:
+    """환영 메일을 보내고 성공 여부를 돌려준다. 실패해도 사용자 등록은 유지된다."""
+    try:
+        await send_mail(user.email, *build_welcome_mail(user))
+    except MailSendError as error:
+        _logger.error("welcome mail failed for user_id=%s: %s", user.id, error)
+        return False
+    return True

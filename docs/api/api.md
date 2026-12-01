@@ -171,6 +171,7 @@ Response `200 OK` — 계정 존재 여부, 메일 발송 성공 여부와 관�
 ```
 
 - 이메일은 `<id>@ecminer.com`, 초기 비밀번호는 `ecminer`.
+- 등록 직후 그 이메일로 Hiworks 합류 안내 메일(로그인 주소·초기 비밀번호·비밀번호 변경 안내)을 보낸다. 응답의 `welcome_mail_sent`가 발송 성공 여부이며, 실패해도 등록은 유지된다.
 - `department`는 `컨설팅`, `R&D센터`, `사업본부` 중 하나.
 
 ### `PATCH /users/{user_id}` (관리자)

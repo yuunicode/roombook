@@ -142,8 +142,10 @@ export async function logout(): Promise<void> {
   });
 }
 
-export async function createCompanyUser(payload: CreateUserPayload): Promise<UserDto> {
-  return requestJson<UserDto>('/users', {
+export type CreatedUserDto = UserDto & { welcome_mail_sent?: boolean };
+
+export async function createCompanyUser(payload: CreateUserPayload): Promise<CreatedUserDto> {
+  return requestJson<CreatedUserDto>('/users', {
     method: 'POST',
     body: JSON.stringify(payload),
   });

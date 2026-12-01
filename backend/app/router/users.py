@@ -5,7 +5,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.settings import SESSION_COOKIE_NAME
 from app.infra.db import get_db_session
-from app.service.auth_service import AuthUser, get_user_from_session_token
+from app.router.auth import get_mail_sender
+from app.service.auth_service import AuthUser, SendMail, get_user_from_session_token
 from app.service.domain import DomainError
 from app.service.user_service import (
     ManagedUser,
@@ -15,6 +16,7 @@ from app.service.user_service import (
     list_managed_users,
     purge_user_by_admin,
     reactivate_user_by_admin,
+    send_welcome_mail,
     set_user_admin,
     update_user_by_admin,
 )
@@ -60,6 +62,8 @@ class CreateUserResponse(BaseModel):
     email: str
     department: str
     is_admin: bool
+    # 하이웍스로 합류 안내 메일을 보냈는지 (실패해도 등록은 완료)
+    welcome_mail_sent: bool = False
 
 
 class ManagedUserResponse(BaseModel):
@@ -154,6 +158,7 @@ async def create_user(
     payload: CreateUserRequest,
     request: Request,
     db: AsyncSession = Depends(get_db_session),
+    mail_sender: SendMail = Depends(get_mail_sender),
 ) -> CreateUserResponse | JSONResponse:
     auth_user = await _require_auth_user(request, db)
     if auth_user is None:
@@ -169,12 +174,14 @@ async def create_user(
     if isinstance(result, DomainError):
         return _error_response(_domain_error_to_status(result.code), result.code, result.message)
 
+    welcome_mail_sent = await send_welcome_mail(result, mail_sender)
     return CreateUserResponse(
         id=result.id,
         name=result.name,
         email=result.email,
         department=result.department,
         is_admin=result.is_admin,
+        welcome_mail_sent=welcome_mail_sent,
     )
 
 

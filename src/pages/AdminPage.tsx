@@ -155,11 +155,22 @@ function AdminPage() {
     const confirmed = window.confirm(
       `아래 내용으로 사용자를 등록할까요?\n\n` +
         `ID: ${id}\n이름: ${newUser.name.trim()}\n부서: ${newUser.department}\n` +
-        `이메일: ${id.toLowerCase()}@ecminer.com\n초기 비밀번호: ecminer`
+        `이메일: ${id.toLowerCase()}@ecminer.com\n초기 비밀번호: ecminer\n\n` +
+        `등록하면 이 이메일로 Roombook 합류 안내 메일이 자동 발송됩니다.`
     );
     if (!confirmed) return;
-    const ok = await runUserAction(() => createCompanyUser(newUser), '사용자 등록에 실패했습니다.');
-    if (ok) setNewUser({ id: '', name: '', department: newUser.department });
+    let welcomeMailSent = false;
+    const ok = await runUserAction(async () => {
+      const created = await createCompanyUser(newUser);
+      welcomeMailSent = Boolean(created.welcome_mail_sent);
+    }, '사용자 등록에 실패했습니다.');
+    if (!ok) return;
+    setNewUser({ id: '', name: '', department: newUser.department });
+    alert(
+      welcomeMailSent
+        ? `${newUser.name.trim()}님을 등록하고 ${id.toLowerCase()}@ecminer.com으로 합류 안내 메일을 보냈습니다.`
+        : `${newUser.name.trim()}님을 등록했지만 안내 메일 발송에 실패했습니다.\n로그인 이메일(${id.toLowerCase()}@ecminer.com)과 초기 비밀번호(ecminer)를 직접 안내해 주세요.`
+    );
   };
 
   const handleSaveEdit = async () => {
@@ -262,8 +273,9 @@ function AdminPage() {
         <div style={cardStyle}>
           <h3 style={sectionTitleStyle}>사용자 등록</h3>
           <p style={helpTextStyle}>
-            이메일은 ID@ecminer.com(하이웍스 메일 아이디)으로 만들어지고, 초기 비밀번호는 ecminer
-            입니다. 등록 전에 내용을 한 번 더 확인합니다.
+            ID는 하이웍스 메일 아이디를 입력하세요(이메일은 ID@ecminer.com, 초기 비밀번호는
+            ecminer). 등록하면 해당 하이웍스 메일로 로그인 방법과 초기 비밀번호가 담긴 합류 안내
+            메일이 자동으로 발송되니, 따로 안내하지 않아도 됩니다.
           </p>
           <div
             style={{

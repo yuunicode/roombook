@@ -67,7 +67,7 @@
 
 ```bash
 # 릴리즈 (개발 PC)
-git tag v1.1.1 && git push origin v1.1.1
+git tag v1.1.2 && git push origin v1.1.2
 
 # 배포 (서버)
 docker compose --env-file .env.prod -f docker-compose.prod.yml pull
