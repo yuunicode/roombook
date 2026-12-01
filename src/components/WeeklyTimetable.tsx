@@ -26,28 +26,42 @@ const localizer = dateFnsLocalizer({
 export type TimetableReservation = CalendarEvent & {
   id: string;
   title: string;
-  label: string;
   start: Date;
   end: Date;
   attendees: AppUser[];
   externalAttendees: string;
   agenda: string;
-  meetingContent: string;
-  meetingResult: string;
-  otherNotes: string;
-  minutesAttachment: string;
   creatorEmail: string;
   creatorName?: string;
+  roomId?: string;
+  roomName?: string;
+  // 로그인 사용자가 예약자이거나 내부 참석자인 회의
+  isMine?: boolean;
+};
+
+type TimetableRoom = {
+  id: string;
+  name: string;
 };
 
 type WeeklyTimetableProps = {
   reservations: TimetableReservation[];
   currentDate: Date;
   onNavigate: (nextDate: Date) => void;
-  onSelectSlot: (start: Date, end: Date) => void;
+  onSelectSlot: (start: Date, end: Date, roomId?: string) => void;
   onSelectReservation?: (reservation: TimetableReservation) => void;
-  isSlotBlocked?: (start: Date, end: Date) => boolean;
+  isSlotBlocked?: (start: Date, end: Date, roomId?: string) => boolean;
+  // 지정하면 날짜마다 회의실별 칸으로 나눠 보여준다(전체 보기). 칸이 좁아 블럭에는 제목만 표시한다.
+  rooms?: TimetableRoom[];
 };
+
+function CompactEventCard({ event }: EventProps<TimetableReservation>) {
+  return (
+    <div className="weekly-event-card compact" title={event.title}>
+      <p className="weekly-event-title">{event.title}</p>
+    </div>
+  );
+}
 
 function WeeklyEventCard({ event }: EventProps<TimetableReservation>) {
   const attendeeNames = (event.attendees ?? []).map((attendee) => attendee.name);
@@ -56,11 +70,7 @@ function WeeklyEventCard({ event }: EventProps<TimetableReservation>) {
     event.start instanceof Date &&
     event.end instanceof Date &&
     event.end.getTime() - event.start.getTime() <= 30 * 60 * 1000;
-  const normalizedLabel = (event.label ?? '').trim();
-  const titleLine =
-    normalizedLabel && normalizedLabel !== '없음'
-      ? `[${normalizedLabel}] ${event.title}`
-      : event.title;
+  const titleLine = event.title;
 
   return (
     <div className="weekly-event-card">
@@ -79,11 +89,16 @@ function WeeklyTimetable({
   onSelectSlot,
   onSelectReservation,
   isSlotBlocked,
+  rooms,
 }: WeeklyTimetableProps) {
+  const isSplitByRoom = Boolean(rooms && rooms.length > 1);
+  const toRoomId = (resourceId: unknown) =>
+    resourceId === undefined || resourceId === null ? undefined : String(resourceId);
+
   return (
     <div className="rbc-wrapper" aria-label="주간 타임테이블">
       <Calendar
-        className="weekly-calendar"
+        className={`weekly-calendar${isSplitByRoom ? ' split-by-room' : ''}`}
         localizer={localizer}
         events={reservations}
         date={currentDate}
@@ -101,8 +116,17 @@ function WeeklyTimetable({
         max={new Date(1970, 1, 1, 18, 0, 0)}
         style={{ height: 750 }}
         components={{
-          event: WeeklyEventCard,
+          event: isSplitByRoom ? CompactEventCard : WeeklyEventCard,
         }}
+        {...(isSplitByRoom
+          ? {
+              resources: rooms,
+              resourceIdAccessor: (room: TimetableRoom) => room.id,
+              resourceTitleAccessor: (room: TimetableRoom) => room.name,
+              resourceAccessor: (event: TimetableReservation) => event.roomId,
+              resourceGroupingLayout: true,
+            }
+          : {})}
         eventPropGetter={(event) => getReservationEventStyle(event as TimetableReservation)}
         formats={{
           dayFormat: (date) => format(date, 'M/d (EEE)', { locale: ko }),
@@ -115,10 +139,12 @@ function WeeklyTimetable({
           next: '›',
           noEventsInRange: '예약이 없습니다.',
         }}
-        onSelectSlot={(slotInfo: SlotInfo) => onSelectSlot(slotInfo.start, slotInfo.end)}
-        onSelecting={(slotInfo) => {
+        onSelectSlot={(slotInfo: SlotInfo) =>
+          onSelectSlot(slotInfo.start, slotInfo.end, toRoomId(slotInfo.resourceId))
+        }
+        onSelecting={(slotInfo: { start: Date; end: Date; resourceId?: unknown }) => {
           if (!isSlotBlocked) return true;
-          return !isSlotBlocked(slotInfo.start, slotInfo.end);
+          return !isSlotBlocked(slotInfo.start, slotInfo.end, toRoomId(slotInfo.resourceId));
         }}
         onSelectEvent={(event) => onSelectReservation?.(event as TimetableReservation)}
       />

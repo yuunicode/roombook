@@ -16,23 +16,22 @@ import {
 import {
   TIME_SLOTS,
   filterReservationUsers,
+  findTeamTagMatches,
+  mergeAttendees,
+  type TeamTagMatch,
   useAgendaBulletKeyDown,
   useReservationTimeSelection,
 } from './reservationDialogUtils';
 import Dialog from './ui/Dialog';
 
 type ReservationDraft = {
+  roomId: string;
   title: string;
-  label: string;
   start: Date;
   end: Date;
   attendees: AppUser[];
   externalAttendees: string;
   agenda: string;
-  meetingContent: string;
-  meetingResult: string;
-  otherNotes: string;
-  minutesAttachment: string;
 };
 
 type ReservationDialogProps = {
@@ -42,15 +41,12 @@ type ReservationDialogProps = {
   startWithEmptyTimeSelection?: boolean;
   currentUser: AppUser | null;
   users: AppUser[];
-  labelOptions: string[];
-  occupiedRanges: Array<{ start: Date; end: Date }>;
+  rooms: Array<{ id: string; name: string }>;
+  initialRoomId: string;
+  occupiedRanges: Array<{ roomId: string; start: Date; end: Date }>;
   onClose: () => void;
   onConfirm: (draft: ReservationDraft) => Promise<void> | void;
 };
-
-function getDefaultReservationLabel(labelOptions: string[]) {
-  return labelOptions.includes('없음') ? '없음' : (labelOptions[0] ?? '');
-}
 
 function ReservationDialog({
   isOpen,
@@ -59,12 +55,13 @@ function ReservationDialog({
   startWithEmptyTimeSelection = false,
   currentUser,
   users,
-  labelOptions,
+  rooms,
+  initialRoomId,
   occupiedRanges,
   onClose,
   onConfirm,
 }: ReservationDialogProps) {
-  const [selectedLabel, setSelectedLabel] = useState(getDefaultReservationLabel(labelOptions));
+  const [selectedRoomId, setSelectedRoomId] = useState(initialRoomId);
   const [title, setTitle] = useState('');
   const [agenda, setAgenda] = useState('');
   const [attendeeQuery, setAttendeeQuery] = useState('');
@@ -80,13 +77,13 @@ function ReservationDialog({
   useEffect(() => {
     if (isOpen) {
       setTitle('');
-      setSelectedLabel(getDefaultReservationLabel(labelOptions));
       setAgenda('');
       setAttendeeQuery('');
       setSelectedAttendees(currentUser ? [currentUser] : []);
       setExternalAttendeeTokens([]);
       setExternalAttendeeQuery('');
       setSelectedDate(initialStart);
+      setSelectedRoomId(initialRoomId);
 
       if (startWithEmptyTimeSelection) {
         setStartTime('');
@@ -102,14 +99,22 @@ function ReservationDialog({
       setEndTime(TIME_SLOTS.includes(endStr) ? endStr : '10:00');
       setIsSelectingEnd(false);
     }
-  }, [isOpen, currentUser, initialStart, initialEnd, labelOptions, startWithEmptyTimeSelection]);
+  }, [isOpen, currentUser, initialStart, initialEnd, initialRoomId, startWithEmptyTimeSelection]);
 
   const filteredUsers = useMemo(
     () => filterReservationUsers(attendeeQuery, selectedAttendees, users),
     [attendeeQuery, selectedAttendees, users]
   );
+  const teamTagMatches = useMemo(
+    () => findTeamTagMatches(attendeeQuery, selectedAttendees, users),
+    [attendeeQuery, selectedAttendees, users]
+  );
   const selectAttendee = useCallback((user: AppUser) => {
     setSelectedAttendees((prev) => [...prev, user]);
+    setAttendeeQuery('');
+  }, []);
+  const selectTeam = useCallback((match: TeamTagMatch) => {
+    setSelectedAttendees((prev) => mergeAttendees(prev, match.members));
     setAttendeeQuery('');
   }, []);
   const handleAttendeeKeyDown = useCallback(
@@ -120,12 +125,18 @@ function ReservationDialog({
         return;
       }
       if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+      const firstTeam = teamTagMatches[0];
+      if (firstTeam) {
+        event.preventDefault();
+        selectTeam(firstTeam);
+        return;
+      }
       const firstUser = filteredUsers[0];
       if (!firstUser) return;
       event.preventDefault();
       selectAttendee(firstUser);
     },
-    [filteredUsers, selectAttendee, selectedAttendees.length]
+    [filteredUsers, selectAttendee, selectTeam, selectedAttendees.length, teamTagMatches]
   );
   const commitExternalAttendeeQuery = useCallback(() => {
     if (!externalAttendeeQuery.trim()) return externalAttendeeTokens;
@@ -155,8 +166,11 @@ function ReservationDialog({
   );
 
   const isRangeBlocked = useCallback(
-    (start: Date, end: Date) => occupiedRanges.some((item) => start < item.end && item.start < end),
-    [occupiedRanges]
+    (start: Date, end: Date) =>
+      occupiedRanges.some(
+        (item) => item.roomId === selectedRoomId && start < item.end && item.start < end
+      ),
+    [occupiedRanges, selectedRoomId]
   );
 
   const { blockedStartSlots, blockedEndSlots, handleTimeClick } = useReservationTimeSelection({
@@ -198,17 +212,13 @@ function ReservationDialog({
     const nextExternalAttendeeTokens = commitExternalAttendeeQuery();
 
     await onConfirm({
+      roomId: selectedRoomId,
       title: title.trim(),
-      label: selectedLabel,
       start,
       end,
       attendees: selectedAttendees,
       externalAttendees: serializeExternalAttendees(nextExternalAttendeeTokens),
       agenda: agenda.trim(),
-      meetingContent: '',
-      meetingResult: '',
-      otherNotes: '',
-      minutesAttachment: '',
     });
   };
 
@@ -280,7 +290,7 @@ function ReservationDialog({
               </span>
               <span
                 className="status-badge"
-                style={{ background: 'rgba(94, 106, 210, 0.06)', color: 'var(--accent)' }}
+                style={{ background: 'rgba(107, 129, 211, 0.06)', color: 'var(--accent)' }}
               >
                 {selectedTimeLabel}
               </span>
@@ -288,25 +298,35 @@ function ReservationDialog({
           </div>
 
           <div className="status-card-body">
-            <div className="status-info-group">
-              <label className="status-info-label">라벨</label>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                {labelOptions.map((label) => (
-                  <button
-                    key={label}
-                    type="button"
-                    className="room-capacity-tag"
-                    style={{
-                      background: selectedLabel === label ? 'rgba(94, 106, 210, 0.12)' : undefined,
-                      color: selectedLabel === label ? 'var(--accent)' : undefined,
-                    }}
-                    onClick={() => setSelectedLabel(label)}
-                  >
-                    {label}
-                  </button>
-                ))}
+            {rooms.length > 1 && (
+              <div className="status-info-group">
+                <label className="status-info-label">회의실</label>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                  {rooms.map((room) => (
+                    <button
+                      key={room.id}
+                      type="button"
+                      className="room-capacity-tag"
+                      style={{
+                        background:
+                          selectedRoomId === room.id ? 'rgba(107, 129, 211, 0.12)' : undefined,
+                        color: selectedRoomId === room.id ? 'var(--accent)' : undefined,
+                      }}
+                      onClick={() => {
+                        if (room.id === selectedRoomId) return;
+                        // 회의실이 바뀌면 그 회의실 기준으로 시간 겹침을 다시 확인하도록 선택을 비운다.
+                        setSelectedRoomId(room.id);
+                        setStartTime('');
+                        setEndTime('');
+                        setIsSelectingEnd(false);
+                      }}
+                    >
+                      {room.name}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="status-info-group">
               <label className="status-info-label">회의 제목</label>
@@ -337,12 +357,12 @@ function ReservationDialog({
                 <input
                   className="attendee-token-field"
                   value={attendeeQuery}
-                  placeholder={selectedAttendees.length === 0 ? '이름 입력...' : ''}
+                  placeholder={selectedAttendees.length === 0 ? '이름 또는 @팀 입력...' : ''}
                   onChange={(e) => setAttendeeQuery(e.target.value)}
                   onKeyDown={handleAttendeeKeyDown}
                 />
               </div>
-              {filteredUsers.length > 0 && (
+              {(teamTagMatches.length > 0 || filteredUsers.length > 0) && (
                 <div
                   className="user-dropdown-popover"
                   style={{
@@ -353,6 +373,15 @@ function ReservationDialog({
                     border: '1px solid var(--border)',
                   }}
                 >
+                  {teamTagMatches.map((match) => (
+                    <button
+                      key={match.tag}
+                      className="popover-item"
+                      onClick={() => selectTeam(match)}
+                    >
+                      @{match.tag} ({match.department} {match.members.length}명 추가)
+                    </button>
+                  ))}
                   {filteredUsers.slice(0, 4).map((u) => (
                     <button key={u.id} className="popover-item" onClick={() => selectAttendee(u)}>
                       {u.name} ({u.email})

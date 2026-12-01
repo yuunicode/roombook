@@ -9,15 +9,5 @@ function normalizeAgendaLine(line: string): string {
 }
 
 export function formatAgendaMultiline(value: string | null | undefined): string {
-  return (value ?? '')
-    .split('\n')
-    .map(normalizeAgendaLine)
-    .filter(Boolean)
-    .join('\n');
-}
-
-export function formatAgendaInline(value: string | null | undefined): string {
-  const normalized = formatAgendaMultiline(value);
-  if (!normalized) return '';
-  return normalized.split('\n').join(' / ');
+  return (value ?? '').split('\n').map(normalizeAgendaLine).filter(Boolean).join('\n');
 }

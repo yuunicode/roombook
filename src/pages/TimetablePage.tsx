@@ -1,14 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
-import { addMonths, addWeeks } from 'date-fns';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { addWeeks } from 'date-fns';
 import {
-  AppIcon,
-  MonthlyTimetable,
   ReservationDialog,
   ReservationStatusDialog,
   WeeklyTimetable,
   type ReservationDraft,
   type TimetableReservation,
 } from '../components';
+import { NoticeBanner } from '../components/NoticeBanner';
 import { openReservationEvents } from '../api';
 import { useAppState } from '../stores';
 
@@ -23,6 +22,36 @@ function roundToNearestHalfHour(date: Date) {
   return rounded;
 }
 
+const WEEKDAY_SHORT = ['일', '월', '화', '수', '목', '금', '토'];
+
+function isSameDay(a: Date, b: Date) {
+  return a.toDateString() === b.toDateString();
+}
+
+function formatMeetingWhen(start: Date, now: Date) {
+  const time = start.toLocaleTimeString('ko-KR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  if (isSameDay(start, now)) return `오늘 ${time}`;
+  const tomorrow = new Date(now);
+  tomorrow.setDate(now.getDate() + 1);
+  if (isSameDay(start, tomorrow)) return `내일 ${time}`;
+  return `${start.getMonth() + 1}/${start.getDate()}(${WEEKDAY_SHORT[start.getDay()]}) ${time}`;
+}
+
+function formatRelative(start: Date, now: Date) {
+  const minutes = Math.round((start.getTime() - now.getTime()) / 60000);
+  if (minutes < 60) return `${Math.max(minutes, 1)}분 후`;
+  if (minutes < 24 * 60) {
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return rest ? `${hours}시간 ${rest}분 후` : `${hours}시간 후`;
+  }
+  return '';
+}
+
 function rangesOverlap(startA: Date, endA: Date, startB: Date, endB: Date) {
   return startA < endB && startB < endA;
 }
@@ -34,16 +63,14 @@ function TimetablePage() {
     users,
     rooms,
     reservations,
-    reservationLabels,
     addReservation,
     reloadReservations,
     updateReservation,
     deleteReservation,
   } = useAppState();
 
-  const [calendarMode, setCalendarMode] = useState<'weekly' | 'monthly'>('weekly');
   const [calendarDate, setCalendarDate] = useState(new Date());
-  const [selectedRoom, setSelectedRoom] = useState<string>('A');
+  const [reservationRoomId, setReservationRoomId] = useState<string>('');
   const [isReservationOpen, setIsReservationOpen] = useState(false);
   const [isReservationStatusOpen, setIsReservationStatusOpen] = useState(false);
   const [reservationStart, setReservationStart] = useState<Date>(
@@ -54,6 +81,17 @@ function TimetablePage() {
   );
   const [startWithEmptyTimeSelection, setStartWithEmptyTimeSelection] = useState(false);
   const [selectedReservationId, setSelectedReservationId] = useState<string | null>(null);
+  const [isUpNextOpen, setIsUpNextOpen] = useState(false);
+  const upNextRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isUpNextOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!upNextRef.current?.contains(event.target as Node)) setIsUpNextOpen(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [isUpNextOpen]);
 
   const roomOptions = rooms.map((room) => ({
     id: room.id,
@@ -62,10 +100,27 @@ function TimetablePage() {
     icon: 'room' as const,
   }));
 
-  const currentRoomId = roomOptions.some((room) => room.id === selectedRoom)
-    ? selectedRoom
-    : roomOptions[0]?.id;
-  const visibleReservations = reservations.filter((item) => item.roomId === currentRoomId);
+  // 화면은 '전체 보기' 하나만 쓴다: 날짜마다 회의실별 칸으로 나눠 모든 회의실을 함께 보여준다.
+  const isAllRooms = roomOptions.length > 1;
+  const currentRoomId = roomOptions[0]?.id;
+  const normalizedUserEmail = userEmail.toLowerCase();
+  const markedReservations = useMemo(
+    () =>
+      reservations.map((item) => ({
+        ...item,
+        isMine:
+          item.creatorEmail.toLowerCase() === normalizedUserEmail ||
+          item.attendees.some((attendee) => attendee.email.toLowerCase() === normalizedUserEmail),
+      })),
+    [reservations, normalizedUserEmail]
+  );
+  const visibleReservations = isAllRooms
+    ? markedReservations
+    : markedReservations.filter((item) => item.roomId === currentRoomId);
+  const calendarRooms = useMemo(
+    () => rooms.map((room) => ({ id: room.id, name: room.name })),
+    [rooms]
+  );
   const currentUser = useMemo(
     () => users.find((user) => user.email.toLowerCase() === userEmail.toLowerCase()) ?? null,
     [users, userEmail]
@@ -78,23 +133,23 @@ function TimetablePage() {
     [reservations, selectedReservationId]
   );
 
+  // '다음 회의' 남은 시간 표시를 위해 1분마다 현재 시각을 갱신한다.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // 아직 끝나지 않은 7일 안의 내 회의 (진행 중 포함)
   const upcomingEvents = useMemo(() => {
     if (!isLoggedIn) return [];
-    const start = new Date();
-    start.setHours(0, 0, 0, 0);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 7);
-    return reservations
-      .filter((item) => {
-        const itemStart = new Date(item.start);
-        return (
-          itemStart >= start &&
-          itemStart < end &&
-          item.attendees.some((a) => a.email.toLowerCase() === userEmail.toLowerCase())
-        );
-      })
+    const limit = new Date(now);
+    limit.setDate(limit.getDate() + 7);
+    return markedReservations
+      .filter((item) => item.isMine && item.end > now && item.start < limit)
       .sort((a, b) => a.start.getTime() - b.start.getTime());
-  }, [isLoggedIn, reservations, userEmail]);
+  }, [isLoggedIn, markedReservations, now]);
+  const nextMeeting = upcomingEvents[0] ?? null;
 
   useEffect(() => {
     if (!isLoggedIn) return;
@@ -142,11 +197,12 @@ function TimetablePage() {
     };
   }, [isLoggedIn, reloadReservations]);
 
-  const handleOpenReservationFromGrid = (start: Date, end: Date) => {
-    if (!currentRoomId) return;
+  const handleOpenReservationFromGrid = (start: Date, end: Date, slotRoomId?: string) => {
+    const roomId = slotRoomId ?? currentRoomId;
+    if (!roomId) return;
     const hasConflict = reservations.some(
       (item) =>
-        item.roomId === currentRoomId &&
+        item.roomId === roomId &&
         item.id !== selectedReservationId &&
         rangesOverlap(item.start, item.end, start, end)
     );
@@ -154,18 +210,10 @@ function TimetablePage() {
       alert('이미 예약된 시간대입니다.');
       return;
     }
+    setReservationRoomId(roomId);
     setReservationStart(start);
     setReservationEnd(end);
     setStartWithEmptyTimeSelection(false);
-    setIsReservationOpen(true);
-  };
-
-  const handleOpenReservationFromMonth = (date: Date) => {
-    const selectedDate = new Date(date);
-    selectedDate.setHours(0, 0, 0, 0);
-    setReservationStart(selectedDate);
-    setReservationEnd(selectedDate);
-    setStartWithEmptyTimeSelection(true);
     setIsReservationOpen(true);
   };
 
@@ -179,29 +227,31 @@ function TimetablePage() {
     today.setHours(9, 0, 0, 0);
     setReservationStart(today);
     setReservationEnd(new Date(today.getTime() + 60 * 60 * 1000));
+    setReservationRoomId(currentRoomId ?? '');
     setStartWithEmptyTimeSelection(false);
     setIsReservationOpen(true);
   };
 
-  const isSlotBlocked = (start: Date, end: Date) => {
-    if (!currentRoomId) return false;
+  const isSlotBlocked = (start: Date, end: Date, slotRoomId?: string) => {
+    const roomId = slotRoomId ?? currentRoomId;
+    if (!roomId) return false;
     return reservations.some(
-      (item) => item.roomId === currentRoomId && rangesOverlap(item.start, item.end, start, end)
+      (item) => item.roomId === roomId && rangesOverlap(item.start, item.end, start, end)
     );
   };
 
   const handleConfirmReservation = async (draft: ReservationDraft) => {
-    if (!currentRoomId) return;
+    if (!draft.roomId) return;
     if (
       reservations.some(
-        (r) => r.roomId === currentRoomId && rangesOverlap(r.start, r.end, draft.start, draft.end)
+        (r) => r.roomId === draft.roomId && rangesOverlap(r.start, r.end, draft.start, draft.end)
       )
     ) {
       alert('중복된 예약이 있습니다.');
       return;
     }
     try {
-      await addReservation(draft, currentRoomId);
+      await addReservation(draft, draft.roomId);
       setIsReservationOpen(false);
     } catch (error) {
       try {
@@ -222,142 +272,123 @@ function TimetablePage() {
 
   return (
     <div className="timetable-page-container">
-      <section className="timetable-layout">
-        <aside className="room-sidebar">
-          <button className="sidebar-add-button" onClick={handleOpenReservationFromPlus}>
-            <span className="sidebar-add-label">+ 예약 추가</span>
-            <span className="sidebar-add-description">새 회의를 빠르게 등록합니다</span>
-          </button>
-
-          <section className="sidebar-card">
-            <div className="sidebar-card-heading">
-              <AppIcon name="calendar" className="sidebar-card-icon" />
-              <h3 className="sidebar-card-title">Spaces</h3>
-            </div>
-            {roomOptions.map((room) => (
+      <NoticeBanner />
+      <section className="timetable-main">
+        <div className="calendar-control-row">
+          <div className="page-view-controls">
+            <div className="week-nav" role="group" aria-label="주 이동">
               <button
-                key={room.id}
-                className={`room-button ${currentRoomId === room.id ? 'active' : ''}`}
-                onClick={() => setSelectedRoom(room.id)}
-              >
-                <div className="room-button-content">
-                  <div className="room-button-main">
-                    <AppIcon name={room.icon} className="room-button-icon" />
-                    <span className="room-name-text">{room.name}</span>
-                  </div>
-                  <span className="room-capacity-tag">{room.capacity}</span>
-                </div>
-              </button>
-            ))}
-          </section>
-
-          <section className="sidebar-card">
-            <div className="sidebar-card-heading">
-              <AppIcon name="users" className="sidebar-card-icon" />
-              <h3 className="sidebar-card-title">Up next</h3>
-            </div>
-            {upcomingEvents.length > 0 ? (
-              <div className="upcoming-list">
-                {upcomingEvents.map((event) => (
-                  <button
-                    key={event.id}
-                    className="upcoming-item-card"
-                    onClick={() => handleOpenReservationStatus(event)}
-                  >
-                    <p className="upcoming-item-label">{event.label || '-'}</p>
-                    <p className="upcoming-item-time">
-                      {event.start.toLocaleDateString('ko-KR', {
-                        month: '2-digit',
-                        day: '2-digit',
-                        weekday: 'short',
-                      })}
-                      ,{' '}
-                      {event.start.toLocaleTimeString('ko-KR', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        hour12: false,
-                      })}
-                      {' · '}
-                      {event.roomName}
-                    </p>
-                    <p className="upcoming-item-title">{event.title}</p>
-                    <p className="upcoming-item-attendees">
-                      {event.attendees.map((attendee) => attendee.name).join(', ') || '참석자 없음'}
-                    </p>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="upcoming-empty">예정된 회의가 없습니다.</p>
-            )}
-          </section>
-        </aside>
-
-        <section className="timetable-main">
-          <div className="calendar-control-row">
-            <div className="page-view-controls">
-              <div className="page-view-toggle">
-                <button
-                  className={`page-mode-button ${calendarMode === 'weekly' ? 'active' : ''}`}
-                  onClick={() => setCalendarMode('weekly')}
-                >
-                  Weekly
-                </button>
-                <button
-                  className={`page-mode-button ${calendarMode === 'monthly' ? 'active' : ''}`}
-                  onClick={() => setCalendarMode('monthly')}
-                >
-                  Monthly
-                </button>
-              </div>
-              <p className="page-view-helper">사용시간을 드래그하여 예약할 수 있습니다.</p>
-            </div>
-            <div className="page-nav-only">
-              <button className="page-nav-button" onClick={() => setCalendarDate(new Date())}>
-                오늘
-              </button>
-              <button
-                className="page-nav-button"
-                onClick={() =>
-                  setCalendarDate((prev) =>
-                    calendarMode === 'weekly' ? addWeeks(prev, -1) : addMonths(prev, -1)
-                  )
-                }
+                className="week-nav-button week-nav-arrow"
+                aria-label="이전 주"
+                title="이전 주"
+                onClick={() => setCalendarDate((prev) => addWeeks(prev, -1))}
               >
                 ‹
               </button>
+              <button className="week-nav-button" onClick={() => setCalendarDate(new Date())}>
+                Today
+              </button>
               <button
-                className="page-nav-button"
-                onClick={() =>
-                  setCalendarDate((prev) =>
-                    calendarMode === 'weekly' ? addWeeks(prev, 1) : addMonths(prev, 1)
-                  )
-                }
+                className="week-nav-button week-nav-arrow"
+                aria-label="다음 주"
+                title="다음 주"
+                onClick={() => setCalendarDate((prev) => addWeeks(prev, 1))}
               >
                 ›
               </button>
             </div>
           </div>
+          <div className="page-nav-only">
+            <div className="upnext-wrapper" ref={upNextRef}>
+              {nextMeeting ? (
+                <button
+                  className={`next-meeting-chip${nextMeeting.start <= now ? ' is-ongoing' : ''}`}
+                  title="다음 내 회의 상세 보기"
+                  onClick={() => handleOpenReservationStatus(nextMeeting)}
+                >
+                  <span className="next-meeting-label">
+                    {nextMeeting.start <= now ? '진행 중' : '다음 회의'}
+                  </span>
+                  <span className="next-meeting-time">
+                    {formatMeetingWhen(nextMeeting.start, now)}
+                  </span>
+                  <span className="next-meeting-title">{nextMeeting.title}</span>
+                  <span className="next-meeting-room">· {nextMeeting.roomName}</span>
+                  {nextMeeting.start > now && (
+                    <span className="next-meeting-relative">
+                      {formatRelative(nextMeeting.start, now)}
+                    </span>
+                  )}
+                </button>
+              ) : (
+                <span className="next-meeting-chip is-empty">예정된 내 회의 없음</span>
+              )}
+              <button
+                className={`upnext-toggle ${isUpNextOpen ? 'active' : ''}`}
+                aria-label="내 일정 전체 보기"
+                onClick={() => setIsUpNextOpen((prev) => !prev)}
+              >
+                내 일정
+                <span className="upnext-count">{upcomingEvents.length}</span>
+              </button>
+              {isUpNextOpen && (
+                <div className="upnext-popover">
+                  <p className="upnext-popover-title">7일 안에 참석하는 회의</p>
+                  {upcomingEvents.length > 0 ? (
+                    <div className="upcoming-list">
+                      {upcomingEvents.map((event) => (
+                        <button
+                          key={event.id}
+                          className="upcoming-item-card"
+                          onClick={() => {
+                            setIsUpNextOpen(false);
+                            handleOpenReservationStatus(event);
+                          }}
+                        >
+                          <p className="upcoming-item-time">
+                            {event.start.toLocaleDateString('ko-KR', {
+                              month: '2-digit',
+                              day: '2-digit',
+                              weekday: 'short',
+                            })}
+                            ,{' '}
+                            {event.start.toLocaleTimeString('ko-KR', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                              hour12: false,
+                            })}
+                            {' · '}
+                            {event.roomName}
+                          </p>
+                          <p className="upcoming-item-title">{event.title}</p>
+                          <p className="upcoming-item-attendees">
+                            {event.attendees.map((attendee) => attendee.name).join(', ') ||
+                              '참석자 없음'}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="upcoming-empty">예정된 회의가 없습니다.</p>
+                  )}
+                </div>
+              )}
+            </div>
+            <button className="add-reservation-button" onClick={handleOpenReservationFromPlus}>
+              + 예약
+            </button>
+          </div>
+        </div>
 
-          {calendarMode === 'weekly' ? (
-            <WeeklyTimetable
-              reservations={visibleReservations}
-              currentDate={calendarDate}
-              onNavigate={setCalendarDate}
-              onSelectSlot={handleOpenReservationFromGrid}
-              onSelectReservation={handleOpenReservationStatus}
-              isSlotBlocked={isSlotBlocked}
-            />
-          ) : (
-            <MonthlyTimetable
-              reservations={visibleReservations}
-              currentDate={calendarDate}
-              onNavigate={setCalendarDate}
-              onSelectDate={handleOpenReservationFromMonth}
-              onSelectReservation={handleOpenReservationStatus}
-            />
-          )}
-        </section>
+        <WeeklyTimetable
+          reservations={visibleReservations}
+          currentDate={calendarDate}
+          onNavigate={setCalendarDate}
+          onSelectSlot={handleOpenReservationFromGrid}
+          onSelectReservation={handleOpenReservationStatus}
+          isSlotBlocked={isSlotBlocked}
+          rooms={isAllRooms ? calendarRooms : undefined}
+        />
       </section>
 
       <ReservationDialog
@@ -367,8 +398,13 @@ function TimetablePage() {
         startWithEmptyTimeSelection={startWithEmptyTimeSelection}
         currentUser={currentUser}
         users={users}
-        labelOptions={reservationLabels}
-        occupiedRanges={visibleReservations.map((item) => ({ start: item.start, end: item.end }))}
+        rooms={calendarRooms}
+        initialRoomId={reservationRoomId || currentRoomId || ''}
+        occupiedRanges={reservations.map((item) => ({
+          roomId: item.roomId,
+          start: item.start,
+          end: item.end,
+        }))}
         onClose={() => setIsReservationOpen(false)}
         onConfirm={handleConfirmReservation}
       />
@@ -378,7 +414,6 @@ function TimetablePage() {
         currentUser={currentUser}
         users={users}
         rooms={rooms}
-        labelOptions={reservationLabels}
         occupiedRanges={reservations.map((item) => ({
           id: item.id,
           roomId: item.roomId,

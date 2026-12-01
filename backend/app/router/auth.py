@@ -11,12 +11,15 @@ from app.core.settings import (
     SESSION_COOKIE_SECURE,
 )
 from app.infra.db import get_db_session
+from app.infra.hiworks_mail import send_mail
 from app.service.auth_service import (
     AuthUser,
+    SendMail,
     authenticate_user,
     change_password,
     create_session_token,
     get_user_from_session_token,
+    request_password_reset,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -25,6 +28,14 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 class LoginRequest(BaseModel):
     email: str
     password: str
+
+
+class PasswordResetRequest(BaseModel):
+    email: str
+
+
+class PasswordResetResponse(BaseModel):
+    ok: bool
 
 
 class ChangePasswordRequest(BaseModel):
@@ -37,6 +48,7 @@ class UserResponse(BaseModel):
     name: str
     email: str
     is_admin: bool
+    must_change_password: bool = False
 
 
 class AuthResponse(BaseModel):
@@ -115,7 +127,29 @@ async def logout() -> Response:
 
 def _to_user_response(user: AuthUser) -> UserResponse:
     # 서비스 모델을 API 응답 모델로 변환한다.
-    return UserResponse(id=user.id, name=user.name, email=user.email, is_admin=user.is_admin)
+    return UserResponse(
+        id=user.id,
+        name=user.name,
+        email=user.email,
+        is_admin=user.is_admin,
+        must_change_password=user.must_change_password,
+    )
+
+
+def get_mail_sender() -> SendMail:
+    # 테스트에서 메일 발송을 대체할 수 있도록 의존성으로 주입한다.
+    return send_mail
+
+
+@router.post("/password-reset", response_model=PasswordResetResponse)
+async def password_reset(
+    payload: PasswordResetRequest,
+    db: AsyncSession = Depends(get_db_session),
+    mail_sender: SendMail = Depends(get_mail_sender),
+) -> PasswordResetResponse:
+    # 임시 비밀번호를 메일로 보낸다. 계정 존재 여부/발송 성공 여부와 관계없이 같은 응답을 준다.
+    await request_password_reset(payload.email, db, send_mail=mail_sender)
+    return PasswordResetResponse(ok=True)
 
 
 def _unauthorized_response(message: str) -> JSONResponse:
@@ -173,4 +207,5 @@ async def change_password_endpoint(
         )
 
     await db.commit()
-    return AuthResponse(user=_to_user_response(user))
+    refreshed_user = await get_user_from_session_token(token, db)
+    return AuthResponse(user=_to_user_response(refreshed_user or user))

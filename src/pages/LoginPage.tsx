@@ -1,8 +1,6 @@
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { loginWithPassword } from '../api';
-import { ReleaseNotesDialog } from '../components';
-import { useReleaseNotes } from '../hooks';
 import { useAppState } from '../stores';
 import brandMark from '../brand-mark.svg';
 
@@ -14,13 +12,6 @@ function LoginPage() {
   const [password, setPassword] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const {
-    currentVersion,
-    hasUnreadRelease,
-    isReleaseNotesOpen,
-    openReleaseNotes,
-    closeReleaseNotes,
-  } = useReleaseNotes();
   const redirectPath = typeof location.state?.from === 'string' ? location.state.from : '/';
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -39,8 +30,9 @@ function LoginPage() {
         email: user.email,
         department: user.department ?? '',
         isAdmin: Boolean(user.is_admin),
+        mustChangePassword: Boolean(user.must_change_password),
       });
-      navigate(redirectPath, { replace: true });
+      navigate(user.must_change_password ? '/change-password' : redirectPath, { replace: true });
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : '로그인에 실패했습니다.');
     } finally {
@@ -94,27 +86,13 @@ function LoginPage() {
           <button
             className="nav-menu-item"
             type="button"
-            onClick={() => navigate('/')}
+            onClick={() => navigate('/forgot-password')}
             style={{ marginTop: '8px' }}
           >
-            Cancel
+            비밀번호를 잊으셨나요?
           </button>
         </form>
-
-        <div className="auth-release-footer">
-          <p className="auth-release-version">현재 버전 v{currentVersion}</p>
-          <button
-            type="button"
-            className="release-inline-button auth-release-button"
-            onClick={openReleaseNotes}
-          >
-            업데이트 내역
-            {hasUnreadRelease ? <span className="release-badge">NEW</span> : null}
-          </button>
-        </div>
       </div>
-
-      <ReleaseNotesDialog isOpen={isReleaseNotesOpen} onClose={closeReleaseNotes} />
     </main>
   );
 }

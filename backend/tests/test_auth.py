@@ -14,6 +14,7 @@ def test_should_login_and_set_1year_cookie_when_credentials_are_valid(client: Te
             "name": "admin",
             "email": "admin@ecminer.com",
             "is_admin": True,
+            "must_change_password": False,
         }
     }
     set_cookie = response.headers.get("set-cookie", "")
@@ -53,6 +54,7 @@ def test_should_return_current_user_when_session_cookie_is_valid(client: TestCli
             "name": "admin",
             "email": "admin@ecminer.com",
             "is_admin": True,
+            "must_change_password": False,
         }
     }
 

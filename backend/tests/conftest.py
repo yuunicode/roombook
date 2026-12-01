@@ -6,19 +6,16 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
+from app.core import settings
 from app.infra import (  # noqa: F401
-    global_ai_quota,
-    minutes_lock,
+    app_notice,
     reservation,
     reservation_attendee,
-    reservation_label,
     room,
     timetable,
     user,
-    user_ai_quota,
 )
 from app.infra.db import Base, get_db_session
-from app.infra.reservation_label import ReservationLabel
 from app.infra.room import Room
 from app.infra.user import User
 from app.main import app
@@ -26,7 +23,8 @@ from app.service.auth_service import hash_password
 
 
 @pytest.fixture()
-def client() -> Iterator[TestClient]:
+def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    monkeypatch.setattr(settings, "BACKGROUND_JOBS_ENABLED", False)
     engine = create_async_engine(
         "sqlite+aiosqlite:///:memory:",
         connect_args={"check_same_thread": False},
@@ -67,7 +65,6 @@ def client() -> Iterator[TestClient]:
                         is_admin=False,
                         password_hash=hash_password("ecminer3"),
                     ),
-                    ReservationLabel(name="없음"),
                 ]
             )
             await session.commit()
@@ -78,6 +75,7 @@ def client() -> Iterator[TestClient]:
 
     asyncio.run(setup_db())
     app.dependency_overrides[get_db_session] = override_get_db_session
+    app.state.test_session_factory = session_local
 
     with TestClient(app) as test_client:
         yield test_client

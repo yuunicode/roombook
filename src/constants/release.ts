@@ -1,28 +1,4 @@
 import releaseManifest from '../../app-release.json';
 
-export type ReleaseSection = {
-  title: string;
-  items: string[];
-};
-
-export type ReleaseEntry = {
-  version: string;
-  date: string;
-  title: string;
-  summary: string;
-  sections: ReleaseSection[];
-};
-
-type ReleaseManifest = {
-  currentVersion: string;
-  releases: ReleaseEntry[];
-};
-
-const manifest = releaseManifest as ReleaseManifest;
-
-export const APP_VERSION = manifest.currentVersion;
-export const RELEASES = manifest.releases;
-export const CURRENT_RELEASE =
-  RELEASES.find((release) => release.version === APP_VERSION) ?? RELEASES[0] ?? null;
-export const RELEASE_NOTES_STORAGE_KEY = 'roombook:last-seen-release';
-export const RELEASE_NOTES_DAILY_STORAGE_KEY = 'roombook:last-auto-opened-release-date';
+// 배포 버전. 서버 버전과 다르면 화면을 조용히 새로고침한다(useVersionRefresh). 화면에는 표시하지 않는다.
+export const APP_VERSION = (releaseManifest as { currentVersion: string }).currentVersion;

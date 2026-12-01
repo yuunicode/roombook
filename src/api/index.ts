@@ -11,37 +11,28 @@ export type UserDto = {
   email: string;
   department?: string;
   is_admin?: boolean;
+  must_change_password?: boolean;
 };
 
-export type UserAiUsageDto = {
-  user_id: string;
+export type PasswordResetRequestDto = {
+  id: string;
   name: string;
   email: string;
   department: string;
-  used_usd: number;
-  period_month: string;
-  updated_at: string | null;
+  requested_at: string;
 };
 
-export type UserAiUsageOverviewDto = {
-  summary: {
-    monthly_limit_usd: number;
-    used_usd: number;
-    remaining_usd: number;
-    period_month: string;
-  };
-  items: UserAiUsageDto[];
+export type TempPasswordDto = {
+  user_id: string;
+  name: string;
+  temp_password: string;
+  expires_at: string;
 };
 
 export type RoomDto = {
   id: string;
   name: string;
   capacity: number;
-};
-
-export type LabelDto = {
-  name: string;
-  is_hidden?: boolean;
 };
 
 type AuthResponse = {
@@ -64,7 +55,6 @@ export type ReservationDto = {
   room_id: string;
   room_name: string;
   title: string;
-  label: string;
   start_at: string;
   end_at: string;
   purpose?: string | null;
@@ -72,10 +62,6 @@ export type ReservationDto = {
   description?: string | null;
   external_attendees?: string | null;
   agenda?: string | null;
-  meeting_content?: string | null;
-  meeting_result?: string | null;
-  other_notes?: string | null;
-  minutes_attachment?: string | null;
   created_by?: {
     name: string;
     email: string;
@@ -90,74 +76,22 @@ export type ReservationDto = {
 type ReservationUpsertPayload = {
   room_id?: string;
   title: string;
-  label?: string;
   start_at: string;
   end_at: string;
   attendees?: string[];
   external_attendees?: string;
   agenda?: string;
-  meeting_content?: string;
-  meeting_result?: string;
-  other_notes?: string;
-  minutes_attachment?: string;
-};
-
-type ReservationQuery = {
-  recent_months?: number;
-  month?: number;
-  day?: number;
-  label?: string;
-  creator?: string;
-  attendee?: string;
-};
-
-export type MinutesLockDto = {
-  reservation_id: string;
-  holder_user_id: string;
-  holder_name: string;
-  expires_at: string;
-};
-
-export type MinutesLiveStateDto = {
-  reservation_id: string;
-  transcript_text: string;
-  is_recording: boolean;
-  updated_by_user_id?: string | null;
-  updated_by_name?: string | null;
-  updated_at: string;
-};
-
-type UpdateMinutesLiveStatePayload = {
-  transcript_text?: string;
-  is_recording?: boolean;
-};
-
-type TranscribeChunkPayload = {
-  audio_base64: string;
-  mime_type?: string;
-  previous_text?: string;
-};
-
-export type TranscribeChunkResult = {
-  text: string;
-};
-
-type MinutesSuggestionPayload = {
-  transcript: string;
-  existing_agenda?: string;
-  existing_meeting_content?: string;
-  existing_meeting_result?: string;
-};
-
-export type MinutesSuggestionResult = {
-  agenda: string[];
-  meeting_content: string[];
-  meeting_result: string[];
 };
 
 export type ReservationEventDto = {
   action: 'created' | 'updated' | 'deleted';
   reservation_id: string;
+};
+
+export type NoticeDto = {
+  message: string;
+  updated_by_name?: string | null;
+  updated_at?: string | null;
 };
 
 export type ReleaseInfoDto = {
@@ -236,51 +170,38 @@ export async function listCompanyUsers(): Promise<UserDto[]> {
   });
 }
 
-export async function listUserAiUsage(): Promise<UserAiUsageOverviewDto> {
-  return requestJson<UserAiUsageOverviewDto>('/users/ai-usage', {
-    method: 'GET',
-  });
-}
-
 export async function listRooms(): Promise<RoomDto[]> {
   return requestJson<RoomDto[]>('/rooms', {
     method: 'GET',
   });
 }
 
-export async function listReservationLabels(): Promise<LabelDto[]> {
-  return requestJson<LabelDto[]>('/labels', {
-    method: 'GET',
+export type ManagedUserDto = {
+  id: string;
+  name: string;
+  email: string;
+  department: string;
+  is_admin: boolean;
+  is_active: boolean;
+};
+
+export async function listManagedUsers(): Promise<ManagedUserDto[]> {
+  return requestJson<ManagedUserDto[]>('/users/manage', { method: 'GET' });
+}
+
+export async function updateCompanyUser(
+  userId: string,
+  payload: { name?: string; department?: string }
+): Promise<ManagedUserDto> {
+  return requestJson<ManagedUserDto>(`/users/${encodeURIComponent(userId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
   });
 }
 
-export async function createReservationLabel(name: string): Promise<LabelDto> {
-  return requestJson<LabelDto>('/labels', {
+export async function reactivateCompanyUser(userId: string): Promise<ManagedUserDto> {
+  return requestJson<ManagedUserDto>(`/users/${encodeURIComponent(userId)}/reactivate`, {
     method: 'POST',
-    body: JSON.stringify({ name }),
-  });
-}
-
-export async function updateReservationLabel(oldName: string, name: string): Promise<LabelDto> {
-  return requestJson<LabelDto>(`/labels/${encodeURIComponent(oldName)}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ name }),
-  });
-}
-
-export async function setReservationLabelHidden(
-  name: string,
-  isHidden: boolean
-): Promise<LabelDto> {
-  return requestJson<LabelDto>(`/labels/${encodeURIComponent(name)}/visibility`, {
-    method: 'PATCH',
-    body: JSON.stringify({ is_hidden: isHidden }),
-  });
-}
-
-export async function deleteReservationLabel(name: string): Promise<void> {
-  await requestJson<void>(`/labels/${encodeURIComponent(name)}`, {
-    method: 'DELETE',
   });
 }
 
@@ -297,6 +218,25 @@ export async function deleteCompanyUser(userId: string): Promise<void> {
   });
 }
 
+export async function requestPasswordReset(email: string): Promise<void> {
+  await requestJson<{ ok: boolean }>('/auth/password-reset', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function listPasswordResetRequests(): Promise<PasswordResetRequestDto[]> {
+  return requestJson<PasswordResetRequestDto[]>('/users/password-reset-requests', {
+    method: 'GET',
+  });
+}
+
+export async function issueTempPassword(userId: string): Promise<TempPasswordDto> {
+  return requestJson<TempPasswordDto>(`/users/${encodeURIComponent(userId)}/temp-password`, {
+    method: 'POST',
+  });
+}
+
 export async function changePassword(payload: ChangePasswordPayload): Promise<UserDto> {
   const result = await requestJson<AuthResponse>('/auth/change-password', {
     method: 'POST',
@@ -305,26 +245,8 @@ export async function changePassword(payload: ChangePasswordPayload): Promise<Us
   return result.user;
 }
 
-function toQueryString(query: ReservationQuery): string {
-  const params = new URLSearchParams();
-  if (query.recent_months !== undefined) params.set('recent_months', String(query.recent_months));
-  if (query.month !== undefined) params.set('month', String(query.month));
-  if (query.day !== undefined) params.set('day', String(query.day));
-  if (query.label) params.set('label', query.label);
-  if (query.creator) params.set('creator', query.creator);
-  if (query.attendee) params.set('attendee', query.attendee);
-  const encoded = params.toString();
-  return encoded ? `?${encoded}` : '';
-}
-
-export async function listReservations(query: ReservationQuery = {}): Promise<ReservationDto[]> {
-  return requestJson<ReservationDto[]>(`/reservations${toQueryString(query)}`, {
-    method: 'GET',
-  });
-}
-
-export async function getReservationMinutes(reservationId: string): Promise<ReservationDto> {
-  return requestJson<ReservationDto>(`/reservations/${reservationId}/minutes`, {
+export async function listReservations(): Promise<ReservationDto[]> {
+  return requestJson<ReservationDto[]>('/reservations', {
     method: 'GET',
   });
 }
@@ -348,16 +270,6 @@ export async function updateReservation(
   });
 }
 
-export async function updateReservationMinutes(
-  reservationId: string,
-  payload: ReservationUpsertPayload
-): Promise<ReservationDto> {
-  return requestJson<ReservationDto>(`/reservations/${reservationId}/minutes`, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-  });
-}
-
 export async function deleteReservation(reservationId: string): Promise<void> {
   await requestJson<void>(`/reservations/${reservationId}`, {
     method: 'DELETE',
@@ -368,58 +280,13 @@ export function openReservationEvents(): EventSource {
   return new EventSource(`${API_BASE}/reservations/events`, { withCredentials: true });
 }
 
-export async function getMinutesLock(reservationId: string): Promise<MinutesLockDto | null> {
-  return requestJson<MinutesLockDto | null>(`/reservations/${reservationId}/minutes-lock`, {
-    method: 'GET',
-  });
+export async function getNotice(): Promise<NoticeDto> {
+  return requestJson<NoticeDto>('/notice', { method: 'GET' });
 }
 
-export async function acquireMinutesLock(
-  reservationId: string,
-  ttlSeconds = 15
-): Promise<MinutesLockDto> {
-  return requestJson<MinutesLockDto>(`/reservations/${reservationId}/minutes-lock`, {
-    method: 'POST',
-    body: JSON.stringify({ ttl_seconds: ttlSeconds }),
-  });
-}
-
-export async function releaseMinutesLock(reservationId: string): Promise<void> {
-  await requestJson<void>(`/reservations/${reservationId}/minutes-lock`, {
-    method: 'DELETE',
-  });
-}
-
-export async function getMinutesLiveState(reservationId: string): Promise<MinutesLiveStateDto> {
-  return requestJson<MinutesLiveStateDto>(`/reservations/${reservationId}/minutes-live-state`, {
-    method: 'GET',
-  });
-}
-
-export async function updateMinutesLiveState(
-  reservationId: string,
-  payload: UpdateMinutesLiveStatePayload
-): Promise<MinutesLiveStateDto> {
-  return requestJson<MinutesLiveStateDto>(`/reservations/${reservationId}/minutes-live-state`, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function transcribeChunk(
-  payload: TranscribeChunkPayload
-): Promise<TranscribeChunkResult> {
-  return requestJson<TranscribeChunkResult>('/ai/transcribe-chunk', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function suggestMinutesFromTranscript(
-  payload: MinutesSuggestionPayload
-): Promise<MinutesSuggestionResult> {
-  return requestJson<MinutesSuggestionResult>('/ai/suggest-minutes', {
-    method: 'POST',
-    body: JSON.stringify(payload),
+export async function updateNotice(message: string): Promise<NoticeDto> {
+  return requestJson<NoticeDto>('/notice', {
+    method: 'PUT',
+    body: JSON.stringify({ message }),
   });
 }

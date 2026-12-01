@@ -26,16 +26,13 @@ class Reservation(Base):
         nullable=False,
     )
     title: Mapped[str] = mapped_column(String(200), nullable=False)
-    label: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     purpose: Mapped[str | None] = mapped_column(String(500), nullable=True)
     agenda_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     description: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     external_attendees: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     agenda: Mapped[str | None] = mapped_column(String(4000), nullable=True)
-    meeting_content: Mapped[str | None] = mapped_column(String(8000), nullable=True)
-    meeting_result: Mapped[str | None] = mapped_column(String(8000), nullable=True)
-    other_notes: Mapped[str | None] = mapped_column(String(8000), nullable=True)
-    minutes_attachment: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    # 회의 30분 전 슬랙 알림 발송 시각 (시간이 바뀌면 초기화)
+    reminder_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

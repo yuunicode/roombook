@@ -54,3 +54,37 @@ def test_should_deactivate_user_when_admin_requests(client: TestClient) -> None:
     search_response = client.get("/api/users/search", params={"q": "user@ecminer.com"})
     assert search_response.status_code == 200
     assert all(item["email"] != "user@ecminer.com" for item in search_response.json())
+
+
+def test_should_edit_deactivate_and_reactivate_user_as_admin(client: TestClient) -> None:
+    client.post("/api/auth/login", json={"email": "admin@ecminer.com", "password": "ecminer"})
+
+    edited = client.patch("/api/users/2", json={"name": "새이름", "department": "컨설팅"})
+    assert edited.status_code == 200
+    assert edited.json()["name"] == "새이름"
+    assert edited.json()["department"] == "컨설팅"
+
+    assert client.delete("/api/users/2").status_code == 200
+    managed = {item["id"]: item for item in client.get("/api/users/manage").json()}
+    assert managed["2"]["is_active"] is False
+    assert "2" not in {item["id"] for item in client.get("/api/users").json()}
+
+    reactivated = client.post("/api/users/2/reactivate")
+    assert reactivated.status_code == 200
+    assert reactivated.json()["is_active"] is True
+
+
+def test_should_reject_invalid_department_on_edit(client: TestClient) -> None:
+    client.post("/api/auth/login", json={"email": "admin@ecminer.com", "password": "ecminer"})
+
+    response = client.patch("/api/users/2", json={"department": "없는부서"})
+
+    assert response.status_code == 400
+
+
+def test_should_forbid_non_admin_user_management(client: TestClient) -> None:
+    client.post("/api/auth/login", json={"email": "user@ecminer.com", "password": "ecminer2"})
+
+    assert client.get("/api/users/manage").status_code == 403
+    assert client.patch("/api/users/3", json={"name": "x"}).status_code == 403
+    assert client.post("/api/users/3/reactivate").status_code == 403

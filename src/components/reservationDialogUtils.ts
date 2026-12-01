@@ -207,7 +207,7 @@ export function filterReservationUsers(
   users: AppUser[]
 ) {
   const keyword = attendeeQuery.trim().toLowerCase();
-  if (!keyword) return [];
+  if (!keyword || keyword.startsWith('@')) return [];
 
   const candidates = users.filter(
     (user) => !selectedAttendees.some((attendee) => attendee.id === user.id)
@@ -224,6 +224,50 @@ export function filterReservationUsers(
   );
 
   return [...startsWithName, ...includesName, ...includesEmail].slice(0, 6);
+}
+
+// 부서명 외에 추가로 허용하는 팀 태그 별칭. 예: @연구소 → R&D센터 전원
+const TEAM_TAG_ALIASES: Record<string, string> = {
+  연구소: 'R&D센터',
+};
+
+export type TeamTagMatch = {
+  tag: string;
+  department: string;
+  members: AppUser[];
+};
+
+export function findTeamTagMatches(
+  attendeeQuery: string,
+  selectedAttendees: AppUser[],
+  users: AppUser[]
+): TeamTagMatch[] {
+  const query = attendeeQuery.trim();
+  if (!query.startsWith('@')) return [];
+  const keyword = query.slice(1).toLowerCase();
+
+  const departments = new Set(users.map((user) => user.department).filter(Boolean));
+  const tags: Array<{ tag: string; department: string }> = [
+    ...Object.entries(TEAM_TAG_ALIASES)
+      .filter(([, department]) => departments.has(department))
+      .map(([tag, department]) => ({ tag, department })),
+    ...[...departments].map((department) => ({ tag: department, department })),
+  ];
+
+  const selectedIds = new Set(selectedAttendees.map((attendee) => attendee.id));
+  return tags
+    .filter(({ tag }) => tag.toLowerCase().startsWith(keyword))
+    .map(({ tag, department }) => ({
+      tag,
+      department,
+      members: users.filter((user) => user.department === department && !selectedIds.has(user.id)),
+    }))
+    .filter((match) => match.members.length > 0);
+}
+
+export function mergeAttendees(prev: AppUser[], next: AppUser[]): AppUser[] {
+  const ids = new Set(prev.map((user) => user.id));
+  return [...prev, ...next.filter((user) => !ids.has(user.id))];
 }
 
 export function useAgendaBulletKeyDown(setAgenda: Dispatch<SetStateAction<string>>) {

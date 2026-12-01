@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -5,14 +7,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.settings import SESSION_COOKIE_NAME
 from app.infra.db import get_db_session
-from app.service.ai_quota_service import list_ai_usage_summaries_by_admin
 from app.service.auth_service import AuthUser, get_user_from_session_token
 from app.service.domain import DomainError
 from app.service.user_service import (
+    ManagedUser,
     create_user_by_admin,
     delete_user_by_admin,
+    issue_temp_password_by_admin,
     list_all_users,
+    list_managed_users,
+    list_password_reset_requests,
+    reactivate_user_by_admin,
     set_user_admin,
+    update_user_by_admin,
 )
 from app.service.user_service import (
     search_users as search_users_service,
@@ -58,26 +65,33 @@ class CreateUserResponse(BaseModel):
     is_admin: bool
 
 
-class UserAiUsageResponse(BaseModel):
-    user_id: str
+class PasswordResetRequestResponse(BaseModel):
+    id: str
     name: str
     email: str
     department: str
-    used_usd: float
-    period_month: str
-    updated_at: str | None
+    requested_at: datetime
 
 
-class GlobalAiUsageSummaryResponse(BaseModel):
-    monthly_limit_usd: float
-    used_usd: float
-    remaining_usd: float
-    period_month: str
+class TempPasswordResponse(BaseModel):
+    user_id: str
+    name: str
+    temp_password: str
+    expires_at: datetime
 
 
-class UserAiUsageOverviewResponse(BaseModel):
-    summary: GlobalAiUsageSummaryResponse
-    items: list[UserAiUsageResponse]
+class ManagedUserResponse(BaseModel):
+    id: str
+    name: str
+    email: str
+    department: str
+    is_admin: bool
+    is_active: bool
+
+
+class UpdateUserRequest(BaseModel):
+    name: str | None = None
+    department: str | None = None
 
 
 class SetAdminRequest(BaseModel):
@@ -148,45 +162,6 @@ async def search_users(
     return [UserSearchItem(id=item.id, name=item.name, email=item.email) for item in result]
 
 
-@router.get(
-    "/ai-usage",
-    response_model=UserAiUsageOverviewResponse,
-    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}},
-)
-async def get_user_ai_usage(
-    request: Request,
-    db: AsyncSession = Depends(get_db_session),
-) -> UserAiUsageOverviewResponse | JSONResponse:
-    auth_user = await _require_auth_user(request, db)
-    if auth_user is None:
-        return _unauthorized_response()
-
-    result = await list_ai_usage_summaries_by_admin(auth_user, db)
-    if isinstance(result, DomainError):
-        return _error_response(_domain_error_to_status(result.code), result.code, result.message)
-
-    return UserAiUsageOverviewResponse(
-        summary=GlobalAiUsageSummaryResponse(
-            monthly_limit_usd=float(result.summary.monthly_limit_usd),
-            used_usd=float(result.summary.used_usd),
-            remaining_usd=float(result.summary.remaining_usd),
-            period_month=result.summary.period_month,
-        ),
-        items=[
-            UserAiUsageResponse(
-                user_id=item.user_id,
-                name=item.name,
-                email=item.email,
-                department=item.department,
-                used_usd=float(item.used_usd),
-                period_month=item.period_month,
-                updated_at=item.updated_at.isoformat() if item.updated_at is not None else None,
-            )
-            for item in result.items
-        ],
-    )
-
-
 @router.post(
     "",
     status_code=status.HTTP_201_CREATED,
@@ -218,6 +193,122 @@ async def create_user(
         email=result.email,
         department=result.department,
         is_admin=result.is_admin,
+    )
+
+
+@router.get(
+    "/manage",
+    response_model=list[ManagedUserResponse],
+    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}},
+)
+async def get_managed_users(
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),
+) -> list[ManagedUserResponse] | JSONResponse:
+    # 관리자용 사용자 목록 (비활성 사용자 포함)
+    auth_user = await _require_auth_user(request, db)
+    if auth_user is None:
+        return _unauthorized_response()
+
+    result = await list_managed_users(auth_user, db)
+    if isinstance(result, DomainError):
+        return _error_response(_domain_error_to_status(result.code), result.code, result.message)
+    return [_to_managed_user_response(item) for item in result]
+
+
+@router.patch(
+    "/{user_id}",
+    response_model=ManagedUserResponse,
+    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
+)
+async def update_user(
+    user_id: str,
+    payload: UpdateUserRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),
+) -> ManagedUserResponse | JSONResponse:
+    auth_user = await _require_auth_user(request, db)
+    if auth_user is None:
+        return _unauthorized_response()
+
+    result = await update_user_by_admin(user_id, payload.name, payload.department, auth_user, db)
+    if isinstance(result, DomainError):
+        return _error_response(_domain_error_to_status(result.code), result.code, result.message)
+    return _to_managed_user_response(result)
+
+
+@router.post(
+    "/{user_id}/reactivate",
+    response_model=ManagedUserResponse,
+    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
+)
+async def reactivate_user(
+    user_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),
+) -> ManagedUserResponse | JSONResponse:
+    auth_user = await _require_auth_user(request, db)
+    if auth_user is None:
+        return _unauthorized_response()
+
+    result = await reactivate_user_by_admin(user_id, auth_user, db)
+    if isinstance(result, DomainError):
+        return _error_response(_domain_error_to_status(result.code), result.code, result.message)
+    return _to_managed_user_response(result)
+
+
+@router.get(
+    "/password-reset-requests",
+    response_model=list[PasswordResetRequestResponse],
+    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}},
+)
+async def get_password_reset_requests(
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),
+) -> list[PasswordResetRequestResponse] | JSONResponse:
+    auth_user = await _require_auth_user(request, db)
+    if auth_user is None:
+        return _unauthorized_response()
+
+    result = await list_password_reset_requests(auth_user, db)
+    if isinstance(result, DomainError):
+        return _error_response(_domain_error_to_status(result.code), result.code, result.message)
+
+    return [
+        PasswordResetRequestResponse(
+            id=item.id,
+            name=item.name,
+            email=item.email,
+            department=item.department,
+            requested_at=item.requested_at,
+        )
+        for item in result
+    ]
+
+
+@router.post(
+    "/{user_id}/temp-password",
+    response_model=TempPasswordResponse,
+    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
+)
+async def issue_temp_password(
+    user_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),
+) -> TempPasswordResponse | JSONResponse:
+    auth_user = await _require_auth_user(request, db)
+    if auth_user is None:
+        return _unauthorized_response()
+
+    result = await issue_temp_password_by_admin(user_id, auth_user, db)
+    if isinstance(result, DomainError):
+        return _error_response(_domain_error_to_status(result.code), result.code, result.message)
+
+    return TempPasswordResponse(
+        user_id=result.user_id,
+        name=result.name,
+        temp_password=result.temp_password,
+        expires_at=result.expires_at,
     )
 
 
@@ -274,6 +365,17 @@ async def delete_user(
         return _error_response(_domain_error_to_status(result.code), result.code, result.message)
 
     return OkResponse(ok=True)
+
+
+def _to_managed_user_response(item: ManagedUser) -> ManagedUserResponse:
+    return ManagedUserResponse(
+        id=item.id,
+        name=item.name,
+        email=item.email,
+        department=item.department,
+        is_admin=item.is_admin,
+        is_active=item.is_active,
+    )
 
 
 async def _require_auth_user(request: Request, db: AsyncSession) -> AuthUser | None:

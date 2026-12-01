@@ -1,0 +1,80 @@
+# 운영 서버 한 대에서 DB + backend + frontend를 모두 실행하는 구성.
+# 사용법: docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
+# 자세한 절차(NAS DB 이전 포함): docs/deploy/README.md
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: roombook-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-roombook}
+      POSTGRES_USER: ${POSTGRES_USER:-roombook}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      TZ: Asia/Seoul
+    # DB 포트는 외부에 열지 않는다. backend만 내부 네트워크로 접속한다.
+    volumes:
+      - ${PG_DATA_PATH:-roombook_pg}:/var/lib/postgresql/data
+      - ./backups:/backups
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - roombook
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: roombook-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      HOST: 0.0.0.0
+      PORT: 9191
+      DEBUG: ${DEBUG:-false}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-roombook}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-roombook}
+      SESSION_SIGNING_SECRET: ${SESSION_SIGNING_SECRET:?SESSION_SIGNING_SECRET is required}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      SESSION_COOKIE_SAMESITE: ${SESSION_COOKIE_SAMESITE:-lax}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-}
+      HIWORKS_OFFICE_TOKEN: ${HIWORKS_OFFICE_TOKEN:-}
+      HIWORKS_SENDER_ID: ${HIWORKS_SENDER_ID:-info}
+      PASSWORD_RESET_TTL_MINUTES: ${PASSWORD_RESET_TTL_MINUTES:-1440}
+      PASSWORD_RESET_COOLDOWN_SECONDS: ${PASSWORD_RESET_COOLDOWN_SECONDS:-300}
+      SLACK_TEAM_WEBHOOKS: ${SLACK_TEAM_WEBHOOKS:-}
+      SLACK_NOTIFICATIONS_ENABLED: ${SLACK_NOTIFICATIONS_ENABLED:-true}
+      SLACK_REMINDER_MINUTES: ${SLACK_REMINDER_MINUTES:-30}
+      RESERVATION_RETENTION_DAYS: ${RESERVATION_RETENTION_DAYS:-365}
+      AUTO_SEED_USERS: ${AUTO_SEED_USERS:-true}
+      TZ: Asia/Seoul
+    volumes:
+      # 화면(frontend)과 같은 버전 정보를 쓰도록 릴리즈 매니페스트를 공유한다.
+      # 버전이 다르면 열려 있던 브라우저가 새 화면으로 자동 새로고침된다.
+      - ./app-release.json:/app/app-release.json:ro
+    networks:
+      - roombook
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: roombook-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${FRONTEND_PORT:-9090}:80"
+    networks:
+      - roombook
+
+volumes:
+  roombook_pg:
+
+networks:
+  roombook:
+    driver: bridge

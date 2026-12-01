@@ -1,16 +1,12 @@
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import {
-  MyMeetingsPage,
   TimetablePage,
   LoginPage,
   ChangePasswordPage,
-  DashboardPage,
-  MinutesPage,
-  MinutesWikiPage,
+  ForgotPasswordPage,
   AdminPage,
-  ReservationPreviewPage,
 } from './pages';
-import { useVersionRefresh } from './hooks/useVersionRefresh';
+import { useVersionRefresh } from './hooks';
 import MainLayout from './layouts/MainLayout';
 import { useAppState } from './stores';
 
@@ -25,7 +21,7 @@ function AuthLoadingScreen() {
 }
 
 function ProtectedRoute() {
-  const { isAuthResolved, isLoggedIn } = useAppState();
+  const { isAuthResolved, isLoggedIn, mustChangePassword } = useAppState();
   const location = useLocation();
 
   if (!isAuthResolved) {
@@ -33,6 +29,9 @@ function ProtectedRoute() {
   }
   if (!isLoggedIn) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  }
+  if (mustChangePassword && location.pathname !== '/change-password') {
+    return <Navigate to="/change-password" replace />;
   }
   return <Outlet />;
 }
@@ -57,20 +56,15 @@ function App() {
       <Routes>
         <Route element={<ProtectedRoute />}>
           <Route element={<MainLayout />}>
-            <Route path="/" element={<DashboardPage />} />
-            <Route path="/timetable" element={<TimetablePage />} />
-            <Route path="/minutes" element={<MinutesWikiPage />} />
-            <Route path="/minutes/:reservationId" element={<MinutesPage />} />
-            <Route path="/minutes-wiki" element={<MinutesWikiPage />} />
-            <Route path="/my-meetings" element={<MyMeetingsPage />} />
+            <Route path="/" element={<TimetablePage />} />
             <Route path="/admin" element={<AdminPage />} />
           </Route>
           <Route path="/change-password" element={<ChangePasswordPage />} />
         </Route>
         <Route element={<PublicOnlyRoute />}>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         </Route>
-        <Route path="/preview/reservation-ui" element={<ReservationPreviewPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

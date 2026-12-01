@@ -24,6 +24,7 @@ yarn-error.log*
 .env
 .env.docker
 .env.app
+.env.prod
 .env.local
 .env.*.local
 
@@ -40,3 +41,6 @@ backend/.mypy_cache/
 backend/.pytest_cache/
 backend/.ruff_cache/
 *.pyc
+
+# NAS DB backups (docker-compose.nas.yml)
+backups/

@@ -8,15 +8,12 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.core.settings import DATABASE_URL
 from app.infra import (  # noqa: F401
-    global_ai_quota,
-    minutes_live_state,
+    app_notice,
     reservation,
     reservation_attendee,
-    reservation_label,
     room,
     timetable,
     user,
-    user_ai_quota,
 )
 from app.infra.db import Base
 

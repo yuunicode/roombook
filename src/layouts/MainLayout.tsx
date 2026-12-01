@@ -1,23 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Outlet, useNavigate, useLocation } from 'react-router-dom';
+import { Outlet, useNavigate } from 'react-router-dom';
 import brandMark from '../brand-mark.svg';
-import { AppIcon, ReleaseNotesDialog } from '../components';
-import { useReleaseNotes } from '../hooks';
+import { AppIcon } from '../components';
 import { useAppState } from '../stores';
 
 function MainLayout() {
   const navigate = useNavigate();
-  const location = useLocation();
   const { isLoggedIn, userEmail, users, isCurrentUserAdmin, logout } = useAppState();
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
-  const {
-    currentVersion,
-    hasUnreadRelease,
-    isReleaseNotesOpen,
-    openReleaseNotes,
-    closeReleaseNotes,
-  } = useReleaseNotes();
   const displayName = isLoggedIn
     ? (users.find((user) => user.email.toLowerCase() === userEmail.toLowerCase())?.name ??
       userEmail.split('@')[0])
@@ -44,11 +35,6 @@ function MainLayout() {
     navigate('/login', { replace: true });
   };
 
-  const navItems = [
-    { label: '회의실 예약', path: '/timetable' },
-    { label: '회의록 Wiki', path: '/minutes-wiki' },
-  ];
-
   return (
     <div className="app-layout">
       <header className="main-nav-header">
@@ -59,17 +45,7 @@ function MainLayout() {
           </div>
         </div>
 
-        <nav className="header-center">
-          {navItems.map((item) => (
-            <button
-              key={item.path}
-              className={`nav-menu-item ${location.pathname === item.path ? 'active' : ''}`}
-              onClick={() => navigate(item.path)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
+        <nav className="header-center" />
 
         <div className="header-right">
           {!isLoggedIn ? (
@@ -93,23 +69,6 @@ function MainLayout() {
                 <div className="user-dropdown-popover">
                   <div className="user-dropdown-section user-dropdown-identity">
                     <p style={{ fontSize: '11px', color: 'var(--text-soft)' }}>{userEmail}</p>
-                  </div>
-                  <div className="user-dropdown-section release-dropdown-summary">
-                    <div>
-                      <p className="user-dropdown-meta-label">현재 버전</p>
-                      <p className="user-dropdown-meta-value">v{currentVersion}</p>
-                    </div>
-                    <button
-                      type="button"
-                      className="release-inline-button"
-                      onClick={() => {
-                        setIsUserMenuOpen(false);
-                        openReleaseNotes();
-                      }}
-                    >
-                      업데이트 내역
-                      {hasUnreadRelease ? <span className="release-badge">NEW</span> : null}
-                    </button>
                   </div>
                   {isCurrentUserAdmin ? (
                     <button
@@ -144,8 +103,6 @@ function MainLayout() {
       <main className="main-content">
         <Outlet />
       </main>
-
-      <ReleaseNotesDialog isOpen={isReleaseNotesOpen} onClose={closeReleaseNotes} />
     </div>
   );
 }

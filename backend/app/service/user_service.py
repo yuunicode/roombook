@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,12 +10,14 @@ from app.infra.user import (
     count_active_admin_users,
     find_user_by_email_ci,
     find_user_by_id,
+    list_all_users_for_admin,
     list_users,
+    list_users_with_password_reset_request,
     resolve_user_ids_by_ids_or_emails,
     search_users_by_query,
 )
 from app.service.admin_service import is_admin_user
-from app.service.auth_service import AuthUser, hash_password
+from app.service.auth_service import AuthUser, hash_password, issue_temp_password
 from app.service.domain import DomainError
 
 DEFAULT_NEW_USER_PASSWORD = "ecminer"
@@ -200,3 +203,131 @@ async def delete_user_by_admin(
         return DomainError(code="CONFLICT", message="사용자를 비활성화할 수 없습니다. 잠시 후 다시 시도해 주세요.")
 
     return None
+
+
+@dataclass(frozen=True, slots=True)
+class PasswordResetRequestItem:
+    id: str
+    name: str
+    email: str
+    department: str
+    requested_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class IssuedTempPassword:
+    user_id: str
+    name: str
+    temp_password: str
+    expires_at: datetime
+
+
+async def list_password_reset_requests(
+    auth_user: AuthUser,
+    db: AsyncSession,
+) -> list[PasswordResetRequestItem] | DomainError:
+    if not is_admin_user(auth_user):
+        return DomainError(code="FORBIDDEN", message="관리자만 조회할 수 있습니다.")
+    users = await list_users_with_password_reset_request(db)
+    return [
+        PasswordResetRequestItem(
+            id=user.id,
+            name=user.name,
+            email=user.email,
+            department=user.department,
+            requested_at=user.password_reset_requested_at,
+        )
+        for user in users
+        if user.password_reset_requested_at is not None
+    ]
+
+
+async def issue_temp_password_by_admin(
+    user_id: str,
+    auth_user: AuthUser,
+    db: AsyncSession,
+) -> IssuedTempPassword | DomainError:
+    if not is_admin_user(auth_user):
+        return DomainError(code="FORBIDDEN", message="관리자만 임시 비밀번호를 발급할 수 있습니다.")
+    user = await find_user_by_id(db, user_id)
+    if user is None:
+        return DomainError(code="NOT_FOUND", message="사용자를 찾을 수 없습니다.")
+    temp_password, expires_at = issue_temp_password(user)
+    await db.commit()
+    return IssuedTempPassword(user_id=user.id, name=user.name, temp_password=temp_password, expires_at=expires_at)
+
+
+@dataclass(frozen=True, slots=True)
+class ManagedUser:
+    id: str
+    name: str
+    email: str
+    department: str
+    is_admin: bool
+    is_active: bool
+
+
+def _to_managed_user(user: User) -> ManagedUser:
+    return ManagedUser(
+        id=user.id,
+        name=user.name,
+        email=user.email,
+        department=user.department,
+        is_admin=user.is_admin,
+        is_active=user.is_active,
+    )
+
+
+async def list_managed_users(auth_user: AuthUser, db: AsyncSession) -> list[ManagedUser] | DomainError:
+    if not is_admin_user(auth_user):
+        return DomainError(code="FORBIDDEN", message="관리자만 조회할 수 있습니다.")
+    return [_to_managed_user(user) for user in await list_all_users_for_admin(db)]
+
+
+async def update_user_by_admin(
+    target_user_id: str,
+    name: str | None,
+    department: str | None,
+    auth_user: AuthUser,
+    db: AsyncSession,
+) -> ManagedUser | DomainError:
+    if not is_admin_user(auth_user):
+        return DomainError(code="FORBIDDEN", message="관리자만 사용자 정보를 수정할 수 있습니다.")
+
+    target = await find_user_by_id(db, target_user_id, include_inactive=True)
+    if target is None:
+        return DomainError(code="NOT_FOUND", message="사용자를 찾을 수 없습니다.")
+
+    if name is not None:
+        normalized_name = name.strip()
+        if not normalized_name:
+            return DomainError(code="INVALID_ARGUMENT", message="이름은 비어 있을 수 없습니다.")
+        target.name = normalized_name
+    if department is not None:
+        normalized_department = department.strip()
+        if normalized_department not in ALLOWED_DEPARTMENTS:
+            return DomainError(
+                code="INVALID_ARGUMENT",
+                message="department는 컨설팅, R&D센터, 사업본부 중 하나여야 합니다.",
+            )
+        target.department = normalized_department
+
+    await db.commit()
+    return _to_managed_user(target)
+
+
+async def reactivate_user_by_admin(
+    target_user_id: str,
+    auth_user: AuthUser,
+    db: AsyncSession,
+) -> ManagedUser | DomainError:
+    if not is_admin_user(auth_user):
+        return DomainError(code="FORBIDDEN", message="관리자만 사용자를 활성화할 수 있습니다.")
+
+    target = await find_user_by_id(db, target_user_id, include_inactive=True)
+    if target is None:
+        return DomainError(code="NOT_FOUND", message="사용자를 찾을 수 없습니다.")
+
+    target.is_active = True
+    await db.commit()
+    return _to_managed_user(target)
