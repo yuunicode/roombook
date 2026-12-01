@@ -4,21 +4,41 @@ import {
   createCompanyUser,
   deleteCompanyUser,
   getNotice,
-  issueTempPassword,
   listManagedUsers,
-  listPasswordResetRequests,
+  purgeCompanyUser,
   reactivateCompanyUser,
   setUserAdmin,
   updateCompanyUser,
   updateNotice,
   type ManagedUserDto,
-  type PasswordResetRequestDto,
-  type TempPasswordDto,
 } from '../api';
 import { useAppState } from '../stores';
 
 const DEPARTMENT_OPTIONS = ['컨설팅', 'R&D센터', '사업본부'] as const;
-const USER_GRID_COLUMNS = '110px 110px minmax(180px, 1fr) 100px 70px 70px 300px';
+const USER_GRID_COLUMNS = '110px 110px minmax(180px, 1fr) 100px 80px 80px 290px';
+
+type SortKey = 'id' | 'name' | 'email' | 'department' | 'admin' | 'active';
+type SortState = { key: SortKey; direction: 'asc' | 'desc' };
+
+const SORTABLE_COLUMNS: Array<{ key: SortKey; label: string }> = [
+  { key: 'id', label: 'ID' },
+  { key: 'name', label: '이름' },
+  { key: 'email', label: '이메일' },
+  { key: 'department', label: '부서' },
+  { key: 'admin', label: '권한' },
+  { key: 'active', label: '상태' },
+];
+
+const byName = (a: ManagedUserDto, b: ManagedUserDto) => a.name.localeCompare(b.name, 'ko');
+// 같은 값이면 이름순으로 이어서 정렬한다(예: 부서순 → 부서 안에서 가나다순).
+const COMPARATORS: Record<SortKey, (a: ManagedUserDto, b: ManagedUserDto) => number> = {
+  id: (a, b) => a.id.localeCompare(b.id),
+  name: byName,
+  email: (a, b) => a.email.localeCompare(b.email),
+  department: (a, b) => a.department.localeCompare(b.department, 'ko') || byName(a, b),
+  admin: (a, b) => Number(b.is_admin) - Number(a.is_admin) || byName(a, b),
+  active: (a, b) => Number(b.is_active) - Number(a.is_active) || byName(a, b),
+};
 
 const cardStyle: CSSProperties = {
   background: '#fff',
@@ -34,19 +54,6 @@ const helpTextStyle: CSSProperties = {
 };
 const smallButtonStyle: CSSProperties = { height: '28px', padding: '0 8px', whiteSpace: 'nowrap' };
 
-function formatKstDateTime(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '-';
-  return new Intl.DateTimeFormat('ko-KR', {
-    timeZone: 'Asia/Seoul',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(date);
-}
-
 function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }
@@ -58,23 +65,17 @@ function AdminPage() {
   const { isLoggedIn, isCurrentUserAdmin, currentUser, reloadUsers } = useAppState();
 
   const [managedUsers, setManagedUsers] = useState<ManagedUserDto[]>([]);
-  const [resetRequests, setResetRequests] = useState<PasswordResetRequestDto[]>([]);
-  const [issuedPassword, setIssuedPassword] = useState<TempPasswordDto | null>(null);
   const [newUser, setNewUser] = useState({ id: '', name: '', department: 'R&D센터' });
   const [searchQuery, setSearchQuery] = useState('');
   const [showInactive, setShowInactive] = useState(false);
+  const [sort, setSort] = useState<SortState>({ key: 'name', direction: 'asc' });
   const [editDraft, setEditDraft] = useState<EditDraft | null>(null);
   const [noticeDraft, setNoticeDraft] = useState('');
   const [savedNotice, setSavedNotice] = useState('');
 
   const loadAll = useCallback(async () => {
     try {
-      const [users, requests] = await Promise.all([
-        listManagedUsers(),
-        listPasswordResetRequests(),
-      ]);
-      setManagedUsers(users);
-      setResetRequests(requests);
+      setManagedUsers(await listManagedUsers());
     } catch (error) {
       alert(errorMessage(error, '관리자 데이터를 불러오지 못했습니다.'));
     }
@@ -106,16 +107,28 @@ function AdminPage() {
 
   const visibleUsers = useMemo(() => {
     const keyword = searchQuery.trim().toLowerCase();
-    return managedUsers.filter(
-      (user) =>
-        (showInactive || user.is_active) &&
-        (!keyword ||
-          user.id.toLowerCase().includes(keyword) ||
-          user.name.toLowerCase().includes(keyword) ||
-          user.email.toLowerCase().includes(keyword) ||
-          user.department.toLowerCase().includes(keyword))
+    const compare = COMPARATORS[sort.key];
+    const sign = sort.direction === 'asc' ? 1 : -1;
+    return managedUsers
+      .filter(
+        (user) =>
+          (showInactive || user.is_active) &&
+          (!keyword ||
+            user.id.toLowerCase().includes(keyword) ||
+            user.name.toLowerCase().includes(keyword) ||
+            user.email.toLowerCase().includes(keyword) ||
+            user.department.toLowerCase().includes(keyword))
+      )
+      .sort((a, b) => sign * compare(a, b));
+  }, [managedUsers, searchQuery, showInactive, sort]);
+
+  // 같은 열을 다시 누르면 오름차순/내림차순이 바뀐다.
+  const toggleSort = (key: SortKey) =>
+    setSort((prev) =>
+      prev.key === key
+        ? { key, direction: prev.direction === 'asc' ? 'desc' : 'asc' }
+        : { key, direction: 'asc' }
     );
-  }, [managedUsers, searchQuery, showInactive]);
   const inactiveCount = useMemo(
     () => managedUsers.filter((user) => !user.is_active).length,
     [managedUsers]
@@ -138,6 +151,13 @@ function AdminPage() {
       alert('ID와 이름을 입력해 주세요.');
       return;
     }
+    const id = newUser.id.trim();
+    const confirmed = window.confirm(
+      `아래 내용으로 사용자를 등록할까요?\n\n` +
+        `ID: ${id}\n이름: ${newUser.name.trim()}\n부서: ${newUser.department}\n` +
+        `이메일: ${id.toLowerCase()}@ecminer.com\n초기 비밀번호: ecminer`
+    );
+    if (!confirmed) return;
     const ok = await runUserAction(() => createCompanyUser(newUser), '사용자 등록에 실패했습니다.');
     if (ok) setNewUser({ id: '', name: '', department: newUser.department });
   };
@@ -171,21 +191,16 @@ function AdminPage() {
     await runUserAction(() => deleteCompanyUser(user.id), '비활성화에 실패했습니다.');
   };
 
-  const handleReactivate = async (user: ManagedUserDto) => {
-    await runUserAction(() => reactivateCompanyUser(user.id), '활성화에 실패했습니다.');
-  };
-
-  const handleIssueTempPassword = async (userId: string, userName: string) => {
+  const handlePurge = async (user: ManagedUserDto) => {
     const ok = window.confirm(
-      `${userName}(${userId}) 사용자에게 임시 비밀번호를 발급하시겠습니까?\n기존 비밀번호도 계속 사용할 수 있고, 임시 비밀번호로 로그인하면 비밀번호 변경이 강제됩니다.`
+      `${user.name}(${user.id}) 계정을 영구 삭제하시겠습니까?\n잘못 등록한 계정 정리용이며 되돌릴 수 없습니다.\n예약 기록이 있는 사용자는 삭제되지 않으니 비활성화를 사용하세요.`
     );
     if (!ok) return;
-    try {
-      setIssuedPassword(await issueTempPassword(userId));
-      await loadAll();
-    } catch (error) {
-      alert(errorMessage(error, '임시 비밀번호 발급에 실패했습니다.'));
-    }
+    await runUserAction(() => purgeCompanyUser(user.id), '삭제에 실패했습니다.');
+  };
+
+  const handleReactivate = async (user: ManagedUserDto) => {
+    await runUserAction(() => reactivateCompanyUser(user.id), '활성화에 실패했습니다.');
   };
 
   if (!isLoggedIn || !isCurrentUserAdmin) {
@@ -245,102 +260,17 @@ function AdminPage() {
         </div>
 
         <div style={cardStyle}>
-          <h3 style={sectionTitleStyle}>비밀번호 초기화 요청 ({resetRequests.length})</h3>
+          <h3 style={sectionTitleStyle}>사용자 등록</h3>
           <p style={helpTextStyle}>
-            메일 발송에 실패한 비밀번호 분실 요청입니다. 임시 비밀번호를 발급해 본인에게 직접 전달해
-            주세요. 요청이 없어도 아래 사용자 목록에서 누구에게나 발급할 수 있습니다.
+            이메일은 ID@ecminer.com(하이웍스 메일 아이디)으로 만들어지고, 초기 비밀번호는 ecminer
+            입니다. 등록 전에 내용을 한 번 더 확인합니다.
           </p>
-          {issuedPassword && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '10px',
-                flexWrap: 'wrap',
-                padding: '10px 12px',
-                marginBottom: '10px',
-                borderRadius: '8px',
-                background: 'rgba(107, 129, 211, 0.08)',
-                fontSize: '13px',
-              }}
-            >
-              <span>
-                {issuedPassword.name}({issuedPassword.user_id}) 임시 비밀번호:{' '}
-                <b style={{ fontFamily: 'monospace', fontSize: '15px', userSelect: 'all' }}>
-                  {issuedPassword.temp_password}
-                </b>{' '}
-                · {formatKstDateTime(issuedPassword.expires_at)}까지 유효 · 이 창을 닫으면 다시 볼
-                수 없습니다
-              </span>
-              {window.isSecureContext && navigator.clipboard ? (
-                <button
-                  className="nav-menu-item"
-                  style={smallButtonStyle}
-                  onClick={() => {
-                    void navigator.clipboard.writeText(issuedPassword.temp_password);
-                  }}
-                >
-                  복사
-                </button>
-              ) : null}
-              <button
-                className="nav-menu-item"
-                style={smallButtonStyle}
-                onClick={() => setIssuedPassword(null)}
-              >
-                닫기
-              </button>
-            </div>
-          )}
-          {resetRequests.length === 0 ? (
-            <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-soft)' }}>
-              대기 중인 요청이 없습니다.
-            </p>
-          ) : (
-            resetRequests.map((item) => (
-              <div
-                key={item.id}
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '120px 1fr 100px 110px auto',
-                  gap: '8px',
-                  padding: '8px 10px',
-                  borderTop: '1px solid var(--border)',
-                  alignItems: 'center',
-                  fontSize: '12px',
-                }}
-              >
-                <span>{item.name}</span>
-                <span>{item.email}</span>
-                <span>{item.department}</span>
-                <span>{formatKstDateTime(item.requested_at)}</span>
-                <button
-                  className="linear-primary-button"
-                  style={{ width: 'auto', padding: '0 12px', height: '28px', marginTop: 0 }}
-                  onClick={() => {
-                    void handleIssueTempPassword(item.id, item.name);
-                  }}
-                >
-                  임시 비밀번호 발급
-                </button>
-              </div>
-            ))
-          )}
-        </div>
-
-        <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column' }}>
-          <h3 style={sectionTitleStyle}>사용자 관리</h3>
-          <p style={helpTextStyle}>
-            신규 사용자의 이메일은 ID@ecminer.com, 기본 비밀번호는 ecminer 입니다. 관리자는 최소 1명
-            이상 유지되어야 합니다.
-          </p>
-
           <div
             style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(3, minmax(0, 1fr)) auto',
               gap: '8px',
-              marginBottom: '12px',
+              marginBottom: 0,
             }}
           >
             <input
@@ -376,6 +306,14 @@ function AdminPage() {
               사용자 등록
             </button>
           </div>
+        </div>
+
+        <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column' }}>
+          <h3 style={sectionTitleStyle}>사용자 관리</h3>
+          <p style={helpTextStyle}>
+            머리글을 누르면 정렬됩니다. 관리자는 최소 1명 이상 유지되어야 하고, 삭제는 예약 기록이
+            없는 계정만 가능합니다(그 외에는 비활성화).
+          </p>
 
           <div style={{ display: 'flex', gap: '12px', alignItems: 'center', marginBottom: '10px' }}>
             <input
@@ -399,7 +337,7 @@ function AdminPage() {
           <div
             style={{ overflowX: 'auto', border: '1px solid var(--border)', borderRadius: '8px' }}
           >
-            <div style={{ minWidth: '960px' }}>
+            <div style={{ minWidth: '980px' }}>
               <div
                 style={{
                   display: 'grid',
@@ -413,12 +351,25 @@ function AdminPage() {
                   textAlign: 'center',
                 }}
               >
-                <span>ID</span>
-                <span>이름</span>
-                <span>이메일</span>
-                <span>부서</span>
-                <span>권한</span>
-                <span>상태</span>
+                {SORTABLE_COLUMNS.map((column) => {
+                  const isActive = sort.key === column.key;
+                  return (
+                    <button
+                      key={column.key}
+                      type="button"
+                      className={`admin-sort-header${isActive ? ' is-active' : ''}`}
+                      aria-sort={
+                        isActive ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'
+                      }
+                      onClick={() => toggleSort(column.key)}
+                    >
+                      {column.label}
+                      <span className="admin-sort-icon" aria-hidden="true">
+                        {isActive ? (sort.direction === 'asc' ? '▲' : '▼') : '↕'}
+                      </span>
+                    </button>
+                  );
+                })}
                 <span>관리</span>
               </div>
               {visibleUsers.map((user) => {
@@ -531,15 +482,6 @@ function AdminPage() {
                           </button>
                           <button
                             className="nav-menu-item"
-                            style={smallButtonStyle}
-                            onClick={() => {
-                              void handleIssueTempPassword(user.id, user.name);
-                            }}
-                          >
-                            임시 비번
-                          </button>
-                          <button
-                            className="nav-menu-item"
                             style={{ ...smallButtonStyle, color: '#e5484d' }}
                             disabled={isSelf}
                             onClick={() => {
@@ -548,17 +490,40 @@ function AdminPage() {
                           >
                             비활성화
                           </button>
+                          <button
+                            className="nav-menu-item"
+                            style={{ ...smallButtonStyle, color: '#c4363b', fontWeight: 700 }}
+                            disabled={isSelf}
+                            title="잘못 등록한 계정 영구 삭제 (예약 기록이 없을 때만)"
+                            onClick={() => {
+                              void handlePurge(user);
+                            }}
+                          >
+                            삭제
+                          </button>
                         </>
                       ) : (
-                        <button
-                          className="nav-menu-item"
-                          style={{ ...smallButtonStyle, color: 'var(--accent)' }}
-                          onClick={() => {
-                            void handleReactivate(user);
-                          }}
-                        >
-                          다시 활성화
-                        </button>
+                        <>
+                          <button
+                            className="nav-menu-item"
+                            style={{ ...smallButtonStyle, color: 'var(--accent)' }}
+                            onClick={() => {
+                              void handleReactivate(user);
+                            }}
+                          >
+                            다시 활성화
+                          </button>
+                          <button
+                            className="nav-menu-item"
+                            style={{ ...smallButtonStyle, color: '#c4363b', fontWeight: 700 }}
+                            title="잘못 등록한 계정 영구 삭제 (예약 기록이 없을 때만)"
+                            onClick={() => {
+                              void handlePurge(user);
+                            }}
+                          >
+                            삭제
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>

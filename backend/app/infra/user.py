@@ -17,12 +17,10 @@ class User(Base):
     is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-    # 관리자가 발급한 임시 비밀번호. 기존 비밀번호와 함께 만료 전까지 유효하다.
+    # 메일로 발급한 임시 비밀번호. 기존 비밀번호와 함께 만료 전까지 유효하다.
     temp_password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     temp_password_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     temp_password_issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # 사용자가 로그인 화면에서 비밀번호 분실을 요청한 시각 (관리자 처리 대기)
-    password_reset_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     must_change_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -113,15 +111,18 @@ async def count_active_admin_users(db: AsyncSession) -> int:
     return int(row.scalar_one() or 0)
 
 
-async def list_users_with_password_reset_request(db: AsyncSession) -> list[User]:
-    rows = await db.execute(
-        select(User)
-        .where(User.is_active.is_(True), User.password_reset_requested_at.is_not(None))
-        .order_by(User.password_reset_requested_at.asc())
-    )
-    return list(rows.scalars().all())
-
-
 async def list_all_users_for_admin(db: AsyncSession) -> list[User]:
     rows = await db.execute(select(User).order_by(User.is_active.desc(), User.name.asc()))
     return list(rows.scalars().all())
+
+
+async def count_user_reservation_links(db: AsyncSession, user_id: str) -> int:
+    """사용자가 예약자이거나 참석자로 연결된 예약 수 (영구 삭제 가능 여부 판단용)."""
+    from app.infra.reservation import Reservation
+    from app.infra.reservation_attendee import ReservationAttendee
+
+    created = await db.execute(select(func.count()).select_from(Reservation).where(Reservation.user_id == user_id))
+    attending = await db.execute(
+        select(func.count()).select_from(ReservationAttendee).where(ReservationAttendee.user_id == user_id)
+    )
+    return int(created.scalar_one() or 0) + int(attending.scalar_one() or 0)

@@ -39,7 +39,7 @@
 | temp_password_hash | VARCHAR(255) | NULL | 임시 비밀번호 bcrypt 해시 |
 | temp_password_expires_at | TIMESTAMPTZ | NULL | 임시 비밀번호 만료 시각 |
 | temp_password_issued_at | TIMESTAMPTZ | NULL | 임시 비밀번호 발급 시각 (재요청 간격 제한) |
-| password_reset_requested_at | TIMESTAMPTZ | NULL | 메일 발송 실패로 관리자 처리를 기다리는 요청 시각 |
+| password_reset_requested_at | TIMESTAMPTZ | NULL | (미사용) 예전 관리자 발급 흐름의 흔적. 값을 쓰지 않음 |
 | must_change_password | BOOLEAN | NOT NULL, DEFAULT FALSE | 임시 비밀번호로 로그인해 변경이 필요한 상태 |
 | updated_at | TIMESTAMPTZ | DEFAULT NOW(), NOT NULL | 수정 시각 |
 

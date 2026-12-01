@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -181,3 +182,39 @@ def test_should_notify_only_teams_whose_members_all_attend(client: TestClient, p
     # 개발팀 전원(@개발팀 태그와 같은 결과) → 개발팀 채널에도 보낸다.
     _create(client, start + timedelta(hours=2), attendees=["user@ecminer.com", "dev2@ecminer.com"])
     assert sorted(url for url, _ in posted) == ["https://hooks/dev", "https://hooks/ops"]
+
+
+def test_should_collapse_fully_attending_teams_in_attendee_line() -> None:
+    notice = ReservationNotice(
+        title="전사 회의",
+        room_name="회의실",
+        start_at=datetime(2026, 12, 3, 5, 0, tzinfo=UTC),
+        end_at=datetime(2026, 12, 3, 6, 0, tzinfo=UTC),
+        creator_name="구지윤",
+        creator_department="R&D센터",
+        attendees=(("김형준", "R&D센터"), ("권경원", "컨설팅"), ("홍길동", "사업본부")),
+        tagged_departments=frozenset({"R&D센터", "컨설팅"}),
+    )
+
+    text = format_notice("created", notice)
+
+    assert "• 참석자: 연구소 전원, 컨설팅팀 전원, 홍길동" in text
+
+
+def test_should_include_agenda_lines_with_limit() -> None:
+    agenda = "\n".join(["- 진행 현황 공유", "* 다음 일정", "", "3", "4", "5", "6", "7"])
+    notice = ReservationNotice(
+        title="주간 회의",
+        room_name="회의실",
+        start_at=datetime(2026, 12, 3, 5, 0, tzinfo=UTC),
+        end_at=datetime(2026, 12, 3, 6, 0, tzinfo=UTC),
+        creator_name="구지윤",
+        creator_department="R&D센터",
+        attendees=(),
+        agenda=agenda,
+    )
+
+    text = format_notice("created", notice)
+
+    assert "• 주요 안건:\n    - 진행 현황 공유\n    - 다음 일정\n    - 3\n    - 4\n    - 5\n    … 외 2건" in text
+    assert "주요 안건" not in format_notice("created", dataclasses.replace(notice, agenda=""))

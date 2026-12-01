@@ -20,7 +20,7 @@ else:
 SESSION_COOKIE_SECURE = os.getenv("SESSION_COOKIE_SECURE", "false").lower() == "true"
 SESSION_SIGNING_SECRET = os.getenv("SESSION_SIGNING_SECRET", "change-this-in-production")
 
-# 임시 비밀번호(메일 발송/관리자 발급) 유효 시간(분). 기존 비밀번호도 계속 유효하다.
+# 메일로 보내는 임시 비밀번호 유효 시간(분). 기존 비밀번호도 계속 유효하다.
 PASSWORD_RESET_TTL_MINUTES = int(os.getenv("PASSWORD_RESET_TTL_MINUTES", "1440"))
 # 같은 계정의 재설정 메일 재요청 최소 간격(초)
 PASSWORD_RESET_COOLDOWN_SECONDS = int(os.getenv("PASSWORD_RESET_COOLDOWN_SECONDS", "300"))

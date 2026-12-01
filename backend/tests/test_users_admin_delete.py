@@ -88,3 +88,40 @@ def test_should_forbid_non_admin_user_management(client: TestClient) -> None:
     assert client.get("/api/users/manage").status_code == 403
     assert client.patch("/api/users/3", json={"name": "x"}).status_code == 403
     assert client.post("/api/users/3/reactivate").status_code == 403
+
+
+def test_should_permanently_delete_user_without_reservations(client: TestClient) -> None:
+    client.post("/api/auth/login", json={"email": "admin@ecminer.com", "password": "ecminer"})
+
+    response = client.delete("/api/users/3/permanent")
+
+    assert response.status_code == 200
+    assert "3" not in {item["id"] for item in client.get("/api/users/manage").json()}
+
+
+def test_should_refuse_permanent_delete_when_user_has_reservations(client: TestClient) -> None:
+    client.post("/api/auth/login", json={"email": "admin@ecminer.com", "password": "ecminer"})
+    created = client.post(
+        "/api/reservations",
+        json={
+            "room_id": "A",
+            "title": "회의",
+            "start_at": "2026-03-01T10:00:00+09:00",
+            "end_at": "2026-03-01T11:00:00+09:00",
+            "attendees": ["user@ecminer.com"],
+        },
+    )
+    assert created.status_code == 201
+
+    response = client.delete("/api/users/2/permanent")
+
+    assert response.status_code == 409
+    assert "비활성화" in response.json()["error"]["message"]
+
+
+def test_should_forbid_permanent_delete_for_self_and_non_admin(client: TestClient) -> None:
+    client.post("/api/auth/login", json={"email": "admin@ecminer.com", "password": "ecminer"})
+    assert client.delete("/api/users/1/permanent").status_code == 400
+
+    client.post("/api/auth/login", json={"email": "user@ecminer.com", "password": "ecminer2"})
+    assert client.delete("/api/users/3/permanent").status_code == 403

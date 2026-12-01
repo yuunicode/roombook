@@ -14,21 +14,6 @@ export type UserDto = {
   must_change_password?: boolean;
 };
 
-export type PasswordResetRequestDto = {
-  id: string;
-  name: string;
-  email: string;
-  department: string;
-  requested_at: string;
-};
-
-export type TempPasswordDto = {
-  user_id: string;
-  name: string;
-  temp_password: string;
-  expires_at: string;
-};
-
 export type RoomDto = {
   id: string;
   name: string;
@@ -199,6 +184,12 @@ export async function updateCompanyUser(
   });
 }
 
+export async function purgeCompanyUser(userId: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/users/${encodeURIComponent(userId)}/permanent`, {
+    method: 'DELETE',
+  });
+}
+
 export async function reactivateCompanyUser(userId: string): Promise<ManagedUserDto> {
   return requestJson<ManagedUserDto>(`/users/${encodeURIComponent(userId)}/reactivate`, {
     method: 'POST',
@@ -222,18 +213,6 @@ export async function requestPasswordReset(email: string): Promise<void> {
   await requestJson<{ ok: boolean }>('/auth/password-reset', {
     method: 'POST',
     body: JSON.stringify({ email }),
-  });
-}
-
-export async function listPasswordResetRequests(): Promise<PasswordResetRequestDto[]> {
-  return requestJson<PasswordResetRequestDto[]>('/users/password-reset-requests', {
-    method: 'GET',
-  });
-}
-
-export async function issueTempPassword(userId: string): Promise<TempPasswordDto> {
-  return requestJson<TempPasswordDto>(`/users/${encodeURIComponent(userId)}/temp-password`, {
-    method: 'POST',
   });
 }
 

@@ -1,5 +1,3 @@
-from datetime import datetime
-
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -13,10 +11,9 @@ from app.service.user_service import (
     ManagedUser,
     create_user_by_admin,
     delete_user_by_admin,
-    issue_temp_password_by_admin,
     list_all_users,
     list_managed_users,
-    list_password_reset_requests,
+    purge_user_by_admin,
     reactivate_user_by_admin,
     set_user_admin,
     update_user_by_admin,
@@ -63,21 +60,6 @@ class CreateUserResponse(BaseModel):
     email: str
     department: str
     is_admin: bool
-
-
-class PasswordResetRequestResponse(BaseModel):
-    id: str
-    name: str
-    email: str
-    department: str
-    requested_at: datetime
-
-
-class TempPasswordResponse(BaseModel):
-    user_id: str
-    name: str
-    temp_password: str
-    expires_at: datetime
 
 
 class ManagedUserResponse(BaseModel):
@@ -237,6 +219,32 @@ async def update_user(
     return _to_managed_user_response(result)
 
 
+@router.delete(
+    "/{user_id}/permanent",
+    response_model=OkResponse,
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+    },
+)
+async def purge_user(
+    user_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),
+) -> OkResponse | JSONResponse:
+    # 잘못 등록한 사용자 영구 삭제 (예약 기록이 없는 경우만)
+    auth_user = await _require_auth_user(request, db)
+    if auth_user is None:
+        return _unauthorized_response()
+
+    result = await purge_user_by_admin(user_id, auth_user, db)
+    if isinstance(result, DomainError):
+        return _error_response(_domain_error_to_status(result.code), result.code, result.message)
+    return OkResponse(ok=True)
+
+
 @router.post(
     "/{user_id}/reactivate",
     response_model=ManagedUserResponse,
@@ -255,61 +263,6 @@ async def reactivate_user(
     if isinstance(result, DomainError):
         return _error_response(_domain_error_to_status(result.code), result.code, result.message)
     return _to_managed_user_response(result)
-
-
-@router.get(
-    "/password-reset-requests",
-    response_model=list[PasswordResetRequestResponse],
-    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}},
-)
-async def get_password_reset_requests(
-    request: Request,
-    db: AsyncSession = Depends(get_db_session),
-) -> list[PasswordResetRequestResponse] | JSONResponse:
-    auth_user = await _require_auth_user(request, db)
-    if auth_user is None:
-        return _unauthorized_response()
-
-    result = await list_password_reset_requests(auth_user, db)
-    if isinstance(result, DomainError):
-        return _error_response(_domain_error_to_status(result.code), result.code, result.message)
-
-    return [
-        PasswordResetRequestResponse(
-            id=item.id,
-            name=item.name,
-            email=item.email,
-            department=item.department,
-            requested_at=item.requested_at,
-        )
-        for item in result
-    ]
-
-
-@router.post(
-    "/{user_id}/temp-password",
-    response_model=TempPasswordResponse,
-    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
-)
-async def issue_temp_password(
-    user_id: str,
-    request: Request,
-    db: AsyncSession = Depends(get_db_session),
-) -> TempPasswordResponse | JSONResponse:
-    auth_user = await _require_auth_user(request, db)
-    if auth_user is None:
-        return _unauthorized_response()
-
-    result = await issue_temp_password_by_admin(user_id, auth_user, db)
-    if isinstance(result, DomainError):
-        return _error_response(_domain_error_to_status(result.code), result.code, result.message)
-
-    return TempPasswordResponse(
-        user_id=result.user_id,
-        name=result.name,
-        temp_password=result.temp_password,
-        expires_at=result.expires_at,
-    )
 
 
 @router.patch(

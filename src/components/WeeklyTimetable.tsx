@@ -131,6 +131,9 @@ function WeeklyTimetable({
         formats={{
           dayFormat: (date) => format(date, 'M/d (EEE)', { locale: ko }),
           eventTimeRangeFormat: () => '',
+          timeGutterFormat: (date) => format(date, 'HH:mm'),
+          selectRangeFormat: ({ start, end }) =>
+            `${format(start, 'HH:mm')} – ${format(end, 'HH:mm')}`,
         }}
         messages={{
           work_week: 'WEEKLY',

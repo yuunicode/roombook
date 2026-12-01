@@ -35,11 +35,6 @@ def _login(client: TestClient, email: str, password: str):
     return client.post("/api/auth/login", json={"email": email, "password": password})
 
 
-def _logout(client: TestClient) -> None:
-    client.post("/api/auth/logout")
-    client.cookies.clear()
-
-
 def test_should_mail_temp_password_and_force_change_on_login(client: TestClient, sent_mails: list[Mail]) -> None:
     response = client.post("/api/auth/password-reset", json={"email": "USER@ecminer.com"})
 
@@ -89,25 +84,17 @@ def test_should_accept_unknown_email_silently(client: TestClient, sent_mails: li
     assert sent_mails == []
 
 
-def test_should_queue_request_for_admin_when_mail_fails(client: TestClient, failing_mail: None) -> None:
+def test_should_not_store_temp_password_when_mail_fails(client: TestClient, failing_mail: None) -> None:
     response = client.post("/api/auth/password-reset", json={"email": "user@ecminer.com"})
     assert response.json() == {"ok": True}
 
+    login = _login(client, "user@ecminer.com", "ecminer2")
+    assert login.status_code == 200
+    assert login.json()["user"]["must_change_password"] is False
+
+
+def test_should_not_expose_admin_temp_password_endpoints(client: TestClient) -> None:
     _login(client, "admin@ecminer.com", "ecminer")
-    requests = client.get("/api/users/password-reset-requests").json()
-    assert [item["email"] for item in requests] == ["user@ecminer.com"]
 
-    issued = client.post("/api/users/2/temp-password")
-    assert issued.status_code == 200
-    assert client.get("/api/users/password-reset-requests").json() == []
-    _logout(client)
-
-    login = _login(client, "user@ecminer.com", issued.json()["temp_password"])
-    assert login.json()["user"]["must_change_password"] is True
-
-
-def test_should_forbid_non_admin_from_reset_admin_endpoints(client: TestClient) -> None:
-    _login(client, "user@ecminer.com", "ecminer2")
-
-    assert client.get("/api/users/password-reset-requests").status_code == 403
-    assert client.post("/api/users/3/temp-password").status_code == 403
+    assert client.get("/api/users/password-reset-requests").status_code in {404, 405}
+    assert client.post("/api/users/2/temp-password").status_code in {404, 405}

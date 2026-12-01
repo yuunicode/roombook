@@ -39,7 +39,7 @@
 
 - `/auth/login`, `/auth/password-reset`, `/release`를 제외한 모든 API는 로그인 쿠키가 필요하다.
 - 예약 수정/삭제는 예약자, 내부 참석자, 관리자가 할 수 있다.
-- 사용자 등록·수정·비활성화·재활성화, 관리자 권한 변경, 비밀번호 초기화 요청 조회·임시 비밀번호 발급은 관리자만 가능하다.
+- 사용자 등록·수정·비활성화·재활성화·영구 삭제, 관리자 권한 변경, 안내 문구 수정은 관리자만 가능하다.
 
 ## 1. 인증 API
 
@@ -112,7 +112,7 @@ Response `200 OK` — 계정 존재 여부, 메일 발송 성공 여부와 관�
 
 - 등록된 활성 계정이면 임시 비밀번호를 만들어 Hiworks 메일로 보낸다.
 - 같은 계정은 `PASSWORD_RESET_COOLDOWN_SECONDS`(기본 300초) 안에 다시 요청해도 보내지 않는다.
-- 메일 발송에 실패하면 관리자용 초기화 요청 목록(`GET /users/password-reset-requests`)에 남는다.
+- 메일 발송에 실패하면 임시 비밀번호를 저장하지 않고 서버 로그만 남긴다(다시 요청 가능).
 
 ## 2. 사용자 API
 
@@ -199,40 +199,16 @@ Response: `GET /users/manage`의 항목과 같은 형식.
 - 실제 삭제가 아니라 `is_active=false`, `is_admin=false`로 바꾼다. 로그인과 참석자 목록에서 빠진다.
 - 본인 계정은 비활성화할 수 없다.
 
+### `DELETE /users/{user_id}/permanent` (관리자)
+
+잘못 등록한 계정 영구 삭제. Response `{"ok": true}`
+
+- 예약자나 내부 참석자로 연결된 예약이 하나라도 있으면 `409 CONFLICT`(기록 보존을 위해 비활성화를 사용).
+- 본인 계정, 마지막 관리자는 삭제할 수 없다.
+
 ### `POST /users/{user_id}/reactivate` (관리자)
 
 비활성 사용자를 다시 활성화. Response: `GET /users/manage`의 항목과 같은 형식.
-
-### `GET /users/password-reset-requests` (관리자)
-
-메일 발송에 실패해 관리자 처리가 필요한 비밀번호 초기화 요청 목록.
-
-```json
-[
-  {
-    "id": "hjkim",
-    "name": "김형준",
-    "email": "hjkim@ecminer.com",
-    "department": "R&D센터",
-    "requested_at": "2026-12-01T10:00:00+09:00"
-  }
-]
-```
-
-### `POST /users/{user_id}/temp-password` (관리자)
-
-임시 비밀번호 발급. 요청 여부와 관계없이 누구에게나 발급할 수 있고, 해당 사용자의 요청은 목록에서 빠진다.
-
-```json
-{
-  "user_id": "hjkim",
-  "name": "김형준",
-  "temp_password": "Ab3dEf7Ghk",
-  "expires_at": "2026-12-02T10:00:00+09:00"
-}
-```
-
-- 평문 임시 비밀번호는 이 응답에서만 볼 수 있다(DB에는 bcrypt 해시만 저장).
 
 ## 3. 회의실 API
 

@@ -163,7 +163,7 @@ async def request_password_reset(email: str, db: AsyncSession, send_mail: SendMa
 
     - 등록되지 않은 이메일이어도 같은 결과를 돌려 계정 존재 여부를 노출하지 않는다.
     - 기존 비밀번호는 그대로 유효하므로 타인이 요청해도 계정이 잠기지 않는다.
-    - 메일 발송에 실패하면 관리자 패널의 '초기화 요청' 목록에 남겨 관리자가 직접 발급하게 한다.
+    - 메일 발송에 실패하면 임시 비밀번호를 저장하지 않고 로그만 남긴다(다시 요청 가능).
     """
     user = await _find_user_by_email(db, email)
     if user is None:
@@ -179,19 +179,10 @@ async def request_password_reset(email: str, db: AsyncSession, send_mail: SendMa
         await send_mail(user.email, *_build_reset_mail(user.name, temp_password))
     except MailSendError as error:
         logger.error("password reset mail failed for user_id=%s: %s", user.id, error)
-        user.password_reset_requested_at = now
-        await db.commit()
         return
 
     _set_temp_password(user, temp_password, now)
     await db.commit()
-
-
-def issue_temp_password(user: User) -> tuple[str, datetime]:
-    """관리자 발급용. 임시 비밀번호를 설정하고 (평문, 만료시각)을 돌려준다. 커밋은 호출자가 한다."""
-    temp_password = _generate_temp_password()
-    expires_at = _set_temp_password(user, temp_password, datetime.now(UTC))
-    return temp_password, expires_at
 
 
 def _set_temp_password(user: User, temp_password: str, now: datetime) -> datetime:
@@ -199,7 +190,6 @@ def _set_temp_password(user: User, temp_password: str, now: datetime) -> datetim
     user.temp_password_hash = hash_password(temp_password)
     user.temp_password_expires_at = expires_at
     user.temp_password_issued_at = now
-    user.password_reset_requested_at = None
     return expires_at
 
 

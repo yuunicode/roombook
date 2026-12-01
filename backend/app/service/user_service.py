@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from datetime import datetime
 
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,16 +7,16 @@ from app.infra.user import (
     User,
     add_user,
     count_active_admin_users,
+    count_user_reservation_links,
     find_user_by_email_ci,
     find_user_by_id,
     list_all_users_for_admin,
     list_users,
-    list_users_with_password_reset_request,
     resolve_user_ids_by_ids_or_emails,
     search_users_by_query,
 )
 from app.service.admin_service import is_admin_user
-from app.service.auth_service import AuthUser, hash_password, issue_temp_password
+from app.service.auth_service import AuthUser, hash_password
 from app.service.domain import DomainError
 
 DEFAULT_NEW_USER_PASSWORD = "ecminer"
@@ -206,58 +205,6 @@ async def delete_user_by_admin(
 
 
 @dataclass(frozen=True, slots=True)
-class PasswordResetRequestItem:
-    id: str
-    name: str
-    email: str
-    department: str
-    requested_at: datetime
-
-
-@dataclass(frozen=True, slots=True)
-class IssuedTempPassword:
-    user_id: str
-    name: str
-    temp_password: str
-    expires_at: datetime
-
-
-async def list_password_reset_requests(
-    auth_user: AuthUser,
-    db: AsyncSession,
-) -> list[PasswordResetRequestItem] | DomainError:
-    if not is_admin_user(auth_user):
-        return DomainError(code="FORBIDDEN", message="관리자만 조회할 수 있습니다.")
-    users = await list_users_with_password_reset_request(db)
-    return [
-        PasswordResetRequestItem(
-            id=user.id,
-            name=user.name,
-            email=user.email,
-            department=user.department,
-            requested_at=user.password_reset_requested_at,
-        )
-        for user in users
-        if user.password_reset_requested_at is not None
-    ]
-
-
-async def issue_temp_password_by_admin(
-    user_id: str,
-    auth_user: AuthUser,
-    db: AsyncSession,
-) -> IssuedTempPassword | DomainError:
-    if not is_admin_user(auth_user):
-        return DomainError(code="FORBIDDEN", message="관리자만 임시 비밀번호를 발급할 수 있습니다.")
-    user = await find_user_by_id(db, user_id)
-    if user is None:
-        return DomainError(code="NOT_FOUND", message="사용자를 찾을 수 없습니다.")
-    temp_password, expires_at = issue_temp_password(user)
-    await db.commit()
-    return IssuedTempPassword(user_id=user.id, name=user.name, temp_password=temp_password, expires_at=expires_at)
-
-
-@dataclass(frozen=True, slots=True)
 class ManagedUser:
     id: str
     name: str
@@ -331,3 +278,34 @@ async def reactivate_user_by_admin(
     target.is_active = True
     await db.commit()
     return _to_managed_user(target)
+
+
+async def purge_user_by_admin(
+    target_user_id: str,
+    auth_user: AuthUser,
+    db: AsyncSession,
+) -> None | DomainError:
+    """잘못 등록한 계정을 영구 삭제한다. 예약 기록이 있는 사용자는 기록 보존을 위해 비활성화만 허용한다."""
+    if not is_admin_user(auth_user):
+        return DomainError(code="FORBIDDEN", message="관리자만 사용자를 삭제할 수 있습니다.")
+    if target_user_id == auth_user.id:
+        return DomainError(code="INVALID_ARGUMENT", message="본인 계정은 삭제할 수 없습니다.")
+
+    target = await find_user_by_id(db, target_user_id, include_inactive=True)
+    if target is None:
+        return DomainError(code="NOT_FOUND", message="사용자를 찾을 수 없습니다.")
+    if target.is_active and target.is_admin and await count_active_admin_users(db) <= 1:
+        return DomainError(code="CONFLICT", message="관리자는 최소 1명 이상이어야 합니다.")
+    if await count_user_reservation_links(db, target_user_id) > 0:
+        return DomainError(
+            code="CONFLICT",
+            message="예약 기록(예약자 또는 참석자)이 있는 사용자는 삭제할 수 없습니다. 비활성화를 사용해 주세요.",
+        )
+
+    await db.delete(target)
+    try:
+        await db.commit()
+    except SQLAlchemyError:
+        await db.rollback()
+        return DomainError(code="CONFLICT", message="사용자를 삭제할 수 없습니다. 잠시 후 다시 시도해 주세요.")
+    return None
