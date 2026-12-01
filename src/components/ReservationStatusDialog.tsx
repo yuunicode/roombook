@@ -444,7 +444,7 @@ function ReservationStatusDialog({
                         className="popover-item"
                         onClick={() => selectTeam(match)}
                       >
-                        @{match.tag} ({match.department} {match.members.length}명 추가)
+                        @{match.tag} (전원 {match.members.length}명 추가)
                       </button>
                     ))}
                     {filteredUsers.slice(0, 4).map((u) => (

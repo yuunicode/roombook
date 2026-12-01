@@ -226,10 +226,11 @@ export function filterReservationUsers(
   return [...startsWithName, ...includesName, ...includesEmail].slice(0, 6);
 }
 
-// 부서명 외에 추가로 허용하는 팀 태그 별칭. 예: @연구소 → R&D센터 전원
-const TEAM_TAG_ALIASES: Record<string, string> = {
-  연구소: 'R&D센터',
-};
+// @팀 태그로 쓸 수 있는 팀(부서 → 태그 이름). 여기 있는 팀만 태그로 뜬다.
+const TEAM_TAGS: Array<{ tag: string; department: string }> = [
+  { tag: '연구소', department: 'R&D센터' },
+  { tag: '컨설팅', department: '컨설팅' },
+];
 
 export type TeamTagMatch = {
   tag: string;
@@ -246,13 +247,7 @@ export function findTeamTagMatches(
   if (!query.startsWith('@')) return [];
   const keyword = query.slice(1).toLowerCase();
 
-  const departments = new Set(users.map((user) => user.department).filter(Boolean));
-  const tags: Array<{ tag: string; department: string }> = [
-    ...Object.entries(TEAM_TAG_ALIASES)
-      .filter(([, department]) => departments.has(department))
-      .map(([tag, department]) => ({ tag, department })),
-    ...[...departments].map((department) => ({ tag: department, department })),
-  ];
+  const tags = TEAM_TAGS;
 
   const selectedIds = new Set(selectedAttendees.map((attendee) => attendee.id));
   return tags
