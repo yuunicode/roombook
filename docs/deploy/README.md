@@ -32,7 +32,7 @@ git push origin v1.1.0
 
 - 진행 상황: GitHub 저장소 → **Actions → Release images**
 - 결과: 저장소/프로필의 **Packages**에 `roombook-backend`, `roombook-frontend`가 생기고 `1.1.0`, `latest` 태그가 붙습니다.
-- **처음 한 번만**: GHCR 패키지는 기본이 비공개입니다. 서버에서 로그인 없이 받으려면 각 패키지 페이지 → **Package settings → Change visibility → Public**으로 바꿉니다(저장소가 공개라 코드와 같은 수준). 비공개로 두려면 서버에서 `read:packages` 권한 토큰으로 로그인합니다.
+- 공개 여부: 현재 두 패키지 모두 **로그인 없이 pull 가능**함을 확인했습니다(v1.1.0, 2026-12-01). 나중에 비공개로 바꾸면 서버에서 `read:packages` 권한 토큰으로 로그인해야 합니다.
   ```bash
   echo <토큰> | docker login ghcr.io -u yuunicode --password-stdin
   ```
