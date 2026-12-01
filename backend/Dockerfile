@@ -5,6 +5,10 @@ ENV PYTHONUNBUFFERED=1
 ENV UV_COMPILE_BYTECODE=1
 ENV UV_LINK_MODE=copy
 
+# 이미지에 앱 버전을 넣는다(app-release.json의 currentVersion). 프런트 버전과 다르면 브라우저가 새로고침된다.
+ARG APP_VERSION=0.0.0
+ENV ROOMBOOK_VERSION=${APP_VERSION}
+
 WORKDIR /app
 
 RUN apt-get update \

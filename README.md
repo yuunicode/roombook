@@ -58,19 +58,23 @@
 
 ## 현재 배포 기준
 
-- 운영 서버에서 `docker-compose.prod.yml`로 `postgres + backend + frontend`를 모두 실행한다.
+- `v*` 태그를 push하면 GitHub Actions가 backend/frontend 이미지를 빌드해 GHCR(`ghcr.io/yuunicode/roombook-*`)에 올린다.
+- 운영 서버는 빌드 없이 `docker-compose.prod.yml` + `.env.prod`만으로 이미지를 받아 `postgres + backend + frontend`를 실행한다.
 - DB 포트는 외부에 공개하지 않고, 사용자는 `http://<서버주소>:9090`으로 접속한다.
 - backend는 시작 시 마이그레이션과 사용자 시드를 자동 실행하고,
   회의 30분 전 슬랙 알림과 1년(365일) 지난 예약 삭제를 주기적으로 처리한다.
 - Hiworks(비밀번호 분실 메일), Slack(팀별 예약 알림) 호출을 위해 아웃바운드 인터넷 연결이 필요하다.
 
 ```bash
-cp .env.prod.example .env.prod
-# POSTGRES_PASSWORD / SESSION_SIGNING_SECRET / HIWORKS_* / SLACK_TEAM_WEBHOOKS 수정
-docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
+# 릴리즈 (개발 PC)
+git tag v1.1.0 && git push origin v1.1.0
+
+# 배포 (서버)
+docker compose --env-file .env.prod -f docker-compose.prod.yml pull
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
 ```
 
-기존 NAS DB에서 옮기는 절차, 백업/업데이트, 알림 설정은
+기존 운영(71번 PC)에서 DB를 옮기는 절차, 백업/업데이트, 알림 설정은
 [docs/deploy/README.md](./docs/deploy/README.md)를 참고한다.
 
 ---

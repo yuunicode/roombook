@@ -1,6 +1,9 @@
 # 운영 서버 한 대에서 DB + backend + frontend를 모두 실행하는 구성.
-# 사용법: docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
-# 자세한 절차(NAS DB 이전 포함): docs/deploy/README.md
+# 서버는 빌드하지 않고 GHCR에 올라간 이미지만 받아서 실행한다.
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml pull
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
+# 로컬에서 직접 빌드해 보려면 docker-compose.build.yml을 함께 지정한다.
+# 자세한 절차(기존 DB 이전 포함): docs/deploy/README.md
 
 services:
   postgres:
@@ -25,9 +28,7 @@ services:
       - roombook
 
   backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    image: ${ROOMBOOK_IMAGE_PREFIX:-ghcr.io/yuunicode/roombook}-backend:${ROOMBOOK_VERSION:-latest}
     container_name: roombook-backend
     restart: unless-stopped
     depends_on:
@@ -52,17 +53,11 @@ services:
       RESERVATION_RETENTION_DAYS: ${RESERVATION_RETENTION_DAYS:-365}
       AUTO_SEED_USERS: ${AUTO_SEED_USERS:-true}
       TZ: Asia/Seoul
-    volumes:
-      # 화면(frontend)과 같은 버전 정보를 쓰도록 릴리즈 매니페스트를 공유한다.
-      # 버전이 다르면 열려 있던 브라우저가 새 화면으로 자동 새로고침된다.
-      - ./app-release.json:/app/app-release.json:ro
     networks:
       - roombook
 
   frontend:
-    build:
-      context: .
-      dockerfile: Dockerfile.frontend
+    image: ${ROOMBOOK_IMAGE_PREFIX:-ghcr.io/yuunicode/roombook}-frontend:${ROOMBOOK_VERSION:-latest}
     container_name: roombook-frontend
     restart: unless-stopped
     depends_on:

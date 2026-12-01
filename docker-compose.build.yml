@@ -1,0 +1,14 @@
+# 로컬에서 이미지를 직접 빌드해 실행할 때만 쓰는 override (운영 서버에서는 쓰지 않음).
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml -f docker-compose.build.yml up -d --build
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        APP_VERSION: ${ROOMBOOK_VERSION:-0.0.0}
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend

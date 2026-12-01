@@ -16,7 +16,8 @@
 - 관리자가 수정하는 메인 화면 상단 안내 문구(사용자가 닫을 수 있음)
 - 관리자 패널 사용자 관리: 등록, 수정(이름·부서), 비활성화/재활성화, 관리자 지정
 - 내부 참석자에 `@연구소`, `@R&D센터`, `@컨설팅` 입력 시 해당 팀 전원 추가
-- 운영 서버 단독 실행용 `docker-compose.prod.yml`, `.env.prod.example`
+- 운영 서버 단독 실행용 `docker-compose.prod.yml`(GHCR 이미지만 받아 실행), `.env.prod.example`
+- `v*` 태그 push 시 GHCR로 이미지를 빌드·배포하는 GitHub Actions 워크플로
 
 ### Removed
 
